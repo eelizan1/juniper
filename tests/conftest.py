@@ -3,10 +3,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from juniper import clock, db
 from juniper.config import get_settings
+from juniper.models import database as db
+from juniper.services import orders
+from juniper.utils import clock
 
 TZ = ZoneInfo("America/New_York")
+PHONE = "+15551234567"
 
 
 def local(*args) -> datetime:
@@ -31,3 +34,11 @@ def frozen_clock():
     clock.set_now(local(2026, 12, 13, 9, 0))
     yield
     clock.set_now(None)
+
+
+@pytest.fixture
+def customer(session):
+    """A customer with name and email on file, ready to order."""
+    c = orders.get_or_create_customer(session, PHONE)
+    orders.update_customer_details(session, c, "customer agent", name="Ana Baker", email="ana@example.com")
+    return c

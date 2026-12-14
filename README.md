@@ -32,52 +32,13 @@ For the baker
 
 ## How it works
 
-```
- Customer phone ─┐
-                 ├─> Juniper number ─> router ─┬─> customer agent ─┐
- Baker's phone ──┘   (simulator now,           └─> baker agent ────┤
-                      Twilio later)                                 v
-                                        business rules (prices, cutoffs, statuses)
-                                                     │
-                       config.yaml ──────────────────┤
-                                                     v
-                                    database (SQLite now, Postgres-ready)
-                                                     │
-                       ┌─────────────────────────────┼──────────────────────┐
-                       v                             v                      v
-               texts to customers           confirmation emails      Streamlit baker view
-               and the baker
-```
+Texts arrive at one number. The router sends the baker's number to the baker agent and every other
+number to the customer agent. The agents can only call tools; the tools call the business rules,
+which take every value from `config.yaml` and write to the database, the audit log and the
+outgoing texts and emails. Nothing an agent proposes is saved until the person replies yes.
 
-The router identifies the sender by phone number: the baker's registered number goes to the baker
-agent and every other number is a customer.
-
-### Design principles
-
-- **The AI drafts, code decides.** Agents can only call tools. Prices and totals come from
-  `config.yaml` through `rules.price_items`. Pickup windows, the 48 hour cutoff and the no
-  same-day rule come from `rules.check_pickup_date`. Status changes go through
-  `rules.check_transition`.
-- **Nothing changes without a yes.** Every change an agent makes (new order, edit, cancellation,
-  status, payment, manual order, message to a customer) is first proposed and stored. Code only
-  carries it out after the person has sent another message, and checks the rules again at that
-  point, so a cutoff that passed in the meantime still blocks it.
-- **Customers only see their own orders.** Orders are looked up by the sender's phone number.
-- **A person is always one step away.** If the agent is unsure, the request is out of scope, or
-  anything fails, the chat is handed to the baker. Juniper stops answering that customer and
-  forwards their texts to her until she hands the chat back.
-- **Everything is logged.** Every action is written to the audit log with before and after values.
-
-### Order lifecycle
-
-```
-CREATED ──> IN_PROGRESS ──> COMPLETED
-   │              │
-   └──────────────┴──> CANCELLED
-```
-
-Payment status (unpaid or paid) is tracked separately and set by the baker at pickup. Customers can
-change or cancel on their own only while an order is CREATED and before the cutoff.
+See [docs/architecture.md](docs/architecture.md) for the diagram, design principles, order
+lifecycle and data model.
 
 ## Quick start
 
@@ -86,16 +47,18 @@ Requires Python 3.11 or newer and an Anthropic API key (https://platform.claude.
 ```bash
 git clone https://github.com/eelizan1/juniper.git
 cd juniper
-python3 -m venv .venv
+scripts/dev_setup.sh          # creates .venv, installs Juniper, copies .env.example to .env
 source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env        # then set ANTHROPIC_API_KEY in .env
-streamlit run app/streamlit_app.py
+# set ANTHROPIC_API_KEY in .env
+juniper demo
 ```
 
 Open http://localhost:8501, enter the demo password (`juniper` unless you set
 `JUNIPER_APP_PASSWORD`), and click "Load sample data" in the sidebar. Without an API key the app
 still runs, but every chat message falls back to a baker handoff.
+
+You can also text Juniper from the terminal with `juniper chat +15551234567`. See
+[docs/development.md](docs/development.md) for every command.
 
 ## Try it
 
@@ -117,78 +80,42 @@ As the baker:
 - "Text Luis that his bread is ready early"
 
 To try the cutoff rules at a fixed time, start the app with a pinned clock, for example
-`JUNIPER_NOW=2026-12-14T09:00:00-05:00 streamlit run app/streamlit_app.py`. The clock starts at that
+`JUNIPER_NOW=2026-12-14T09:00:00-05:00 juniper demo`. The clock starts at that
 moment and runs forward.
 
 ## Configuration
 
-`config.yaml` holds everything the bakery may want to change without touching code:
-
-| Setting | Default |
-| --- | --- |
-| Menu | White Sandwich Loaf $10; Roasted Garlic, Rosemary and Cheese $15; Chilli Oil, Green Onion and Cheddar $15 (Mild, Medium or Hot) |
-| Pickup schedule | Monday and Wednesday 12 pm to 5 pm; Tuesday, Thursday and Friday 5 pm to 10 pm |
-| Order cutoff | 48 hours before the pickup window starts; no same-day orders |
-| Weekly loaf limit | Off. When set, caps total loaves across all orders in a Monday to Sunday week |
-| Payment | Cash, Venmo or Zelle, paid at pickup |
-| Time zone | America/New_York |
-| Message templates | Confirmation and cancellation texts and emails |
-
-The Venmo handle, Zelle contact and pickup location in `config.yaml` are placeholders.
-
-Environment variables (see `.env.example`):
-
-| Variable | Purpose |
-| --- | --- |
-| `ANTHROPIC_API_KEY` | Claude API key |
-| `JUNIPER_BAKER_PHONE` | The baker's personal number; texts from it go to the baker agent |
-| `JUNIPER_APP_PASSWORD` | Shared password for the demo UI (not real authentication) |
-| `DATABASE_URL` | SQLite by default; any SQLAlchemy URL, for example Postgres |
-| `JUNIPER_MODEL`, `JUNIPER_EFFORT` | Model and effort for both agents (default `claude-sonnet-5-5`, `medium`) |
-| `JUNIPER_NOW` | Optional start time for the demo clock |
-
-Both agents run on the Claude Messages API with server-side refusal fallback turned on, so a
-declined request is retried on a fallback model.
+Menu, prices, pickup schedule, cutoff, payment methods and message templates live in `config.yaml`.
+Secrets and settings such as the API key and the baker's phone number come from environment
+variables (see `.env.example`). Details are in [docs/configuration.md](docs/configuration.md).
 
 ## Project layout
 
 ```
-config.yaml              Menu, prices, pickup schedule, cutoff, payment methods, message templates
-juniper/                 Backend package (no UI code; grows into the production service)
-  rules.py               Pure business rules: pickup days, cutoff, pricing, lifecycle
-  services.py            Order and customer operations: rules, audit log, notifications
-  actions.py             Propose-then-confirm guard for every change an agent makes
-  router.py              Inbound entry point: routes by phone number, runs the agent, handles failures
-  agents/base.py         Tool-use loop on the Claude Messages API
-  agents/customer.py     Customer agent and its tools
-  agents/baker.py        Baker agent and its tools
-  models.py, db.py       SQLAlchemy schema and session setup
-  conversations.py       One conversation per phone number, message storage
-  messaging.py           SMS and email transport interfaces
-  config.py, clock.py    Settings and secrets; overridable clock
-  seed.py                Sample data
-app/streamlit_app.py     Demo UI: text simulator and baker views
-tests/                   Business rule, lifecycle and agent loop tests
+.github/workflows/   CI: lint and tests on every push and pull request
+docs/                Architecture, configuration and development notes
+scripts/             Setup and demo helper scripts
+src/juniper/         The Python package
+  main.py            CLI entry point (the juniper command)
+  config.py          Settings
+  agents/            Claude agents: tool loop, customer agent, baker agent
+  models/            Database schema and sessions
+  services/          Business logic: rules, orders, confirmations, conversations, routing, messaging
+  utils/             Clock, formatting and phone helpers
+  ui/                Streamlit demo UI
+tests/               Mirrors src/juniper
+config.yaml          Business configuration
+pyproject.toml       Dependencies, build, pytest and ruff settings
 ```
-
-### Data model
-
-`customers`, `orders` (status, payment status, total, pickup date and window), `order_items` (item,
-variant, quantity and the price at the time of the order), `conversations` (one per phone number,
-with handoff state and any proposal waiting for a yes), `messages`, `audit_log` and
-`email_outbox`. Menu items and pickup windows live in `config.yaml`, not in the database. Orders
-keep the item name and price they were placed with, so history stays correct when the menu changes.
 
 ## Tests
 
 ```bash
 pytest
+ruff check src tests
 ```
 
-The tests cover pickup days, the cutoff table, same-day and past dates, pricing and variants, the
-weekly limit, every status transition, customer change rules, notifications, and the agent loop with
-a scripted model (including that an order cannot be placed without the customer's yes). They make
-no API calls.
+The tests make no API calls. The agent loop is tested with a scripted model.
 
 ## Roadmap
 

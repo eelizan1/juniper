@@ -1,0 +1,73 @@
+# Architecture
+
+```
+ Customer phone ─┐
+                 ├─> Juniper number ─> router ─┬─> customer agent ─┐
+ Baker's phone ──┘   (simulator now,           └─> baker agent ────┤
+                      Twilio later)                                 v
+                                        business rules (prices, cutoffs, statuses)
+                                                     │
+                       config.yaml ──────────────────┤
+                                                     v
+                                    database (SQLite now, Postgres-ready)
+                                                     │
+                       ┌─────────────────────────────┼──────────────────────┐
+                       v                             v                      v
+               texts to customers           confirmation emails      Streamlit baker view
+               and the baker
+```
+
+The router identifies the sender by phone number: the baker's registered number goes to the baker
+agent and every other number is a customer.
+
+## Design principles
+
+- **The AI drafts, code decides.** Agents can only call tools. Prices and totals come from
+  `config.yaml` through `rules.price_items`. Pickup windows, the 48 hour cutoff and the no
+  same-day rule come from `rules.check_pickup_date`. Status changes go through
+  `rules.check_transition`.
+- **Nothing changes without a yes.** Every change an agent makes (new order, edit, cancellation,
+  status, payment, manual order, message to a customer) is first proposed and stored. Code only
+  carries it out after the person has sent another message, and checks the rules again at that
+  point, so a cutoff that passed in the meantime still blocks it.
+- **Customers only see their own orders.** Orders are looked up by the sender's phone number.
+- **A person is always one step away.** If the agent is unsure, the request is out of scope, or
+  anything fails, the chat is handed to the baker. Juniper stops answering that customer and
+  forwards their texts to her until she hands the chat back.
+- **Everything is logged.** Every action is written to the audit log with before and after values.
+
+## Order lifecycle
+
+```
+CREATED ──> IN_PROGRESS ──> COMPLETED
+   │              │
+   └──────────────┴──> CANCELLED
+```
+
+Payment status (unpaid or paid) is tracked separately and set by the baker at pickup. Customers can
+change or cancel on their own only while an order is CREATED and before the cutoff.
+
+## Data model
+
+`customers`, `orders` (status, payment status, total, pickup date and window), `order_items` (item,
+variant, quantity and the price at the time of the order), `conversations` (one per phone number,
+with handoff state and any proposal waiting for a yes), `messages`, `audit_log` and
+`email_outbox`. Menu items and pickup windows live in `config.yaml`, not in the database. Orders
+keep the item name and price they were placed with, so history stays correct when the menu changes.
+
+## Where the code lives
+
+| Concern | Module |
+| --- | --- |
+| Inbound texts and routing by phone number | `juniper.services.router` |
+| Business rules (pickup days, cutoff, pricing, lifecycle) | `juniper.services.rules` |
+| Orders and customers: rules, audit log, notifications | `juniper.services.orders` |
+| Propose-then-confirm guard for agent changes | `juniper.services.actions` |
+| Conversations and message storage | `juniper.services.conversations` |
+| SMS and email transport interfaces | `juniper.services.messaging` |
+| Claude tool-use loop and history | `juniper.agents.base` |
+| Customer and baker agents and their tools | `juniper.agents.customer`, `juniper.agents.baker` |
+| Database schema and sessions | `juniper.models.orm`, `juniper.models.database` |
+| Settings from `config.yaml` and the environment | `juniper.config` |
+| Clock, formatting and phone helpers | `juniper.utils` |
+| Demo UI | `juniper.ui.streamlit_app` |

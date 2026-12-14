@@ -9,3 +9,8 @@ juniper.db
 *.db-journal
 .DS_Store
 .claude/
+
+# Packaging
+build/
+dist/
+.ruff_cache/
