@@ -135,13 +135,18 @@ def normalize_phone(phone: str) -> str:
     return "+" + digits
 
 
+def _env(name: str, default: str) -> str:
+    """An environment variable, treating a blank value (as in .env.example) as unset."""
+    return os.environ.get(name, "").strip() or default
+
+
 def load_secrets() -> Secrets:
     return Secrets(
-        baker_phone=normalize_phone(os.environ.get("JUNIPER_BAKER_PHONE", "+15550000001")),
-        app_password=os.environ.get("JUNIPER_APP_PASSWORD", "juniper"),
-        database_url=os.environ.get("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
-        model=os.environ.get("JUNIPER_MODEL", "claude-sonnet-5-5"),
-        effort=os.environ.get("JUNIPER_EFFORT", "medium"),
+        baker_phone=normalize_phone(_env("JUNIPER_BAKER_PHONE", "+15550000001")),
+        app_password=_env("JUNIPER_APP_PASSWORD", "juniper"),
+        database_url=_env("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
+        model=_env("JUNIPER_MODEL", "claude-sonnet-5-5"),
+        effort=_env("JUNIPER_EFFORT", "medium"),
     )
 
 
