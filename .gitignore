@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+juniper.db
+.pytest_cache/
+*.egg-info/
+*.db
+*.db-journal
+.DS_Store
+.claude/

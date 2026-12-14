@@ -1,0 +1,155 @@
+"""Load business configuration (config.yaml) and secrets (environment variables)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import time
+from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+try:  # Optional: load a local .env file during development.
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:  # pragma: no cover
+    pass
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_PATH = ROOT / "config.yaml"
+
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+@dataclass(frozen=True)
+class MenuItem:
+    key: str
+    name: str
+    price: Decimal
+    active: bool = True
+    description: str = ""
+    variants: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PickupWindow:
+    key: str
+    start: time
+    end: time
+    label: str
+
+
+@dataclass(frozen=True)
+class Settings:
+    business_name: str
+    timezone: ZoneInfo
+    greeting: str
+    pickup_location_note: str
+    payment_instructions: str
+    menu: dict[str, MenuItem]
+    windows: dict[str, PickupWindow]
+    schedule: dict[int, str]  # weekday number (Monday=0) -> window key
+    order_cutoff_hours: int
+    same_day_orders: bool
+    weekly_loaf_limit: int | None
+    max_items_per_order: int | None
+    payment_methods: tuple[str, ...]
+    allow_customizations: bool
+    confirmation_channels: tuple[str, ...] = field(default=("text", "email"))
+    templates: dict[str, str] = field(default_factory=dict)
+
+    def active_menu(self) -> list[MenuItem]:
+        return [m for m in self.menu.values() if m.active]
+
+
+@dataclass(frozen=True)
+class Secrets:
+    baker_phone: str
+    app_password: str
+    database_url: str
+    model: str
+    effort: str
+
+
+def _parse_time(value: str) -> time:
+    hours, minutes = value.split(":")
+    return time(int(hours), int(minutes))
+
+
+def load_settings(path: str | Path | None = None) -> Settings:
+    path = Path(path or os.environ.get("JUNIPER_CONFIG", DEFAULT_CONFIG_PATH))
+    raw = yaml.safe_load(path.read_text())
+
+    business = raw["business"]
+    menu = {
+        m["key"]: MenuItem(
+            key=m["key"],
+            name=m["name"],
+            price=Decimal(str(m["price"])),
+            active=bool(m.get("active", True)),
+            description=m.get("description", ""),
+            variants=tuple(m.get("variants") or ()),
+        )
+        for m in raw["menu"]
+    }
+    windows = {
+        key: PickupWindow(key=key, start=_parse_time(w["start"]), end=_parse_time(w["end"]), label=w["label"])
+        for key, w in raw["pickup_windows"].items()
+    }
+    schedule = {}
+    for day, window_key in raw["pickup_schedule"].items():
+        if window_key not in windows:
+            raise ValueError(f"pickup_schedule.{day} refers to unknown window {window_key!r}")
+        schedule[WEEKDAYS.index(day.lower())] = window_key
+
+    orders = raw["orders"]
+    return Settings(
+        business_name=business["name"],
+        timezone=ZoneInfo(business.get("timezone", "America/New_York")),
+        greeting=business.get("greeting", ""),
+        pickup_location_note=business.get("pickup_location_note", ""),
+        payment_instructions=business.get("payment_instructions", ""),
+        menu=menu,
+        windows=windows,
+        schedule=schedule,
+        order_cutoff_hours=int(orders.get("order_cutoff_hours", 48)),
+        same_day_orders=bool(orders.get("same_day_orders", False)),
+        weekly_loaf_limit=orders.get("weekly_loaf_limit"),
+        max_items_per_order=orders.get("max_items_per_order"),
+        payment_methods=tuple(orders.get("payment_methods", ["cash"])),
+        allow_customizations=bool(orders.get("allow_customizations", True)),
+        confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
+        templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
+    )
+
+
+def normalize_phone(phone: str) -> str:
+    """Reduce a phone number to digits with a leading plus, assuming US numbers."""
+    digits = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits) == 10:
+        digits = "1" + digits
+    return "+" + digits
+
+
+def load_secrets() -> Secrets:
+    return Secrets(
+        baker_phone=normalize_phone(os.environ.get("JUNIPER_BAKER_PHONE", "+15550000001")),
+        app_password=os.environ.get("JUNIPER_APP_PASSWORD", "juniper"),
+        database_url=os.environ.get("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
+        model=os.environ.get("JUNIPER_MODEL", "claude-sonnet-5-5"),
+        effort=os.environ.get("JUNIPER_EFFORT", "medium"),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return load_settings()
+
+
+@lru_cache(maxsize=1)
+def get_secrets() -> Secrets:
+    return load_secrets()

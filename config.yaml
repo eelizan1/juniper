@@ -1,0 +1,95 @@
+# Juniper business configuration.
+# Prices, menu and pickup rules live here so they change without code changes.
+# Secrets (baker phone, API key, app password) come from environment variables, not this file.
+
+business:
+  name: Juniper Sourdough
+  timezone: America/New_York
+  greeting: >-
+    Hi, this is Juniper Sourdough! We bake small-batch sourdough for pickup.
+    Before we get started, could you tell me your full name and email address?
+  pickup_location_note: >-
+    Pickup is at the front porch. Text this number when you arrive.
+  payment_instructions: >-
+    Pay at pickup by cash, Venmo (@juniper-sourdough) or Zelle (orders@junipersourdough.example).
+
+menu:
+  - key: white_sandwich
+    name: White Sandwich Loaf
+    price: "10.00"
+    active: true
+    description: Soft, mild sourdough sandwich loaf. Great for toast and sandwiches.
+    variants: []
+  - key: garlic_rosemary_cheese
+    name: Roasted Garlic, Rosemary and Cheese
+    price: "15.00"
+    active: true
+    description: Crusty sourdough with roasted garlic, fresh rosemary and cheese.
+    variants: []
+  - key: chilli_oil_cheddar
+    name: Chilli Oil, Green Onion and Cheddar
+    price: "15.00"
+    active: true
+    description: Sourdough swirled with house chilli oil, green onion and sharp cheddar.
+    variants: [Mild, Medium, Hot]
+
+pickup_windows:
+  afternoon:
+    start: "12:00"
+    end: "17:00"
+    label: 12 pm to 5 pm
+  evening:
+    start: "17:00"
+    end: "22:00"
+    label: 5 pm to 10 pm
+
+# Weekday -> window key. Days not listed have no pickup.
+pickup_schedule:
+  monday: afternoon
+  tuesday: evening
+  wednesday: afternoon
+  thursday: evening
+  friday: evening
+
+orders:
+  fulfillment_methods: [pickup]
+  order_cutoff_hours: 48
+  same_day_orders: false
+  # Total loaves across all orders for one pickup week (Monday to Sunday). null turns it off.
+  weekly_loaf_limit: null
+  # Optional sanity limit on loaves per order. null turns it off.
+  max_items_per_order: null
+  confirmation_channels: [text, email]
+  payment_methods: [cash, venmo, zelle]
+  allow_customizations: true
+
+# Message templates. Placeholders in braces are filled in by code.
+# {action} is one of: confirmed, changed, cancelled.
+messages:
+  confirmation_text: >-
+    {business_name}: order {ref} {action}. {items}. Total {total}.
+    Pickup {pickup}. {payment_line}
+  cancellation_text: >-
+    {business_name}: order {ref} for {pickup} has been cancelled.
+  confirmation_email_subject: "{business_name} order {ref} {action}"
+  confirmation_email_body: |
+    Hi {name},
+
+    Your order {ref} is {action}.
+
+    {item_lines}
+
+    Total: {total}
+    Pickup: {pickup}
+    {location_line}
+
+    {payment_line}
+
+    Reply to our text number if you need anything.
+    {business_name}
+  cancellation_email_body: |
+    Hi {name},
+
+    Your order {ref} for {pickup} has been cancelled.
+
+    {business_name}
