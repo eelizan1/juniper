@@ -1,0 +1,99 @@
+"""Command-line entry point.
+
+juniper demo       Start the Streamlit demo UI
+juniper init-db    Create the database tables
+juniper seed       Load sample customers and orders
+juniper reset-db   Delete all data and recreate the tables
+juniper chat PHONE Text Juniper from the terminal as PHONE (the baker's number or a customer's)
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+
+def _demo(args: argparse.Namespace) -> int:
+    from streamlit.web import cli as streamlit_cli
+
+    app = Path(__file__).resolve().parent / "ui" / "streamlit_app.py"
+    sys.argv = ["streamlit", "run", str(app), "--server.port", str(args.port)]
+    return streamlit_cli.main()
+
+
+def _init_db(_: argparse.Namespace) -> int:
+    from juniper.models.database import configure
+
+    configure()
+    print("Database ready.")
+    return 0
+
+
+def _seed(_: argparse.Namespace) -> int:
+    from juniper.services.seed import seed
+
+    seed()
+    print("Sample data loaded.")
+    return 0
+
+
+def _reset_db(args: argparse.Namespace) -> int:
+    from juniper.models.database import reset_database
+
+    if not args.yes:
+        answer = input("This deletes every customer, order and message. Type 'yes' to continue: ")
+        if answer.strip().lower() != "yes":
+            print("Cancelled.")
+            return 1
+    reset_database()
+    print("Database reset.")
+    return 0
+
+
+def _chat(args: argparse.Namespace) -> int:
+    from juniper.services.router import handle_inbound
+
+    print(f"Texting Juniper as {args.phone}. Press Ctrl+D to quit.")
+    while True:
+        try:
+            text = input("> ")
+        except EOFError:
+            print()
+            return 0
+        reply = handle_inbound(args.phone, text)
+        if reply:
+            print(f"Juniper: {reply}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="juniper", description="Juniper sourdough ordering assistant")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Log tool calls and messages")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    demo = sub.add_parser("demo", help="Start the Streamlit demo UI")
+    demo.add_argument("--port", type=int, default=8501)
+    demo.set_defaults(func=_demo)
+
+    sub.add_parser("init-db", help="Create the database tables").set_defaults(func=_init_db)
+    sub.add_parser("seed", help="Load sample customers and orders").set_defaults(func=_seed)
+
+    reset = sub.add_parser("reset-db", help="Delete all data and recreate the tables")
+    reset.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
+    reset.set_defaults(func=_reset_db)
+
+    chat = sub.add_parser("chat", help="Text Juniper from the terminal")
+    chat.add_argument("phone", help="Sender phone number")
+    chat.set_defaults(func=_chat)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

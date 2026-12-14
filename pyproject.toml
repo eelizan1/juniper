@@ -1,7 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "juniper"
 version = "0.1.0"
-description = "Text-based ordering and back-office assistant for a small sourdough bakery"
+description = "Text-message ordering and back-office assistant for a small sourdough bakery"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.20",
@@ -13,14 +18,24 @@ dependencies = [
 [project.optional-dependencies]
 demo = ["streamlit>=1.40", "pandas>=2.0"]
 postgres = ["psycopg[binary]>=3.1"]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
 
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+[project.scripts]
+juniper = "juniper.main:main"
 
 [tool.setuptools.packages.find]
-include = ["juniper*"]
+where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008", "E501", "UP042"]  # long strings are left to the formatter; str enums are intentional

@@ -1,0 +1,526 @@
+"""Order and customer operations. Every change runs the rules, writes the audit log,
+and sends the notifications the spec calls for.
+
+Actors used in the audit log: "customer agent", "baker agent", "baker", "system".
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from juniper.config import Settings, get_secrets, get_settings
+from juniper.models import (
+    AuditLog,
+    Customer,
+    EmailOutbox,
+    Order,
+    OrderItem,
+    OrderSource,
+    OrderStatus,
+    PaymentStatus,
+)
+from juniper.services import conversations, messaging, rules
+from juniper.services.rules import RuleError
+from juniper.utils import clock, formatting
+from juniper.utils.phone import normalize_phone
+
+# ---------------------------------------------------------------- audit
+
+
+def audit(session: Session, actor: str, action: str, order: Order | None = None, **details) -> None:
+    session.add(AuditLog(actor=actor, action=action, order_id=order.id if order else None, details=_jsonable(details)))
+
+
+def _jsonable(value):
+    if isinstance(value, dict):
+        return {k: _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if hasattr(value, "value"):  # enums
+        return value.value
+    return value
+
+
+# ---------------------------------------------------------------- customers
+
+
+def get_customer_by_phone(session: Session, phone: str) -> Customer | None:
+    return session.scalar(select(Customer).where(Customer.phone == normalize_phone(phone)))
+
+
+def get_or_create_customer(session: Session, phone: str) -> Customer:
+    customer = get_customer_by_phone(session, phone)
+    if customer is None:
+        customer = Customer(phone=normalize_phone(phone))
+        session.add(customer)
+        session.flush()
+        audit(session, "system", "customer_created", phone=customer.phone)
+    return customer
+
+
+def update_customer_details(
+    session: Session, customer: Customer, actor: str, name: str | None = None, email: str | None = None
+) -> Customer:
+    before = {"name": customer.name, "email": customer.email}
+    if name is not None:
+        name = " ".join(name.split())
+        if len(name) < 2:
+            raise RuleError("Please share a full name.")
+        customer.name = name
+    if email is not None:
+        customer.email = rules.check_email(email)
+    session.flush()
+    audit(
+        session,
+        actor,
+        "customer_updated",
+        customer_id=customer.id,
+        before=before,
+        after={"name": customer.name, "email": customer.email},
+    )
+    return customer
+
+
+# ---------------------------------------------------------------- queries
+
+
+def find_order(session: Session, ref: str) -> Order:
+    ref = (ref or "").strip().upper()
+    if ref and not ref.startswith("J-"):
+        ref = "J-" + ref
+    order = session.scalar(
+        select(Order).options(selectinload(Order.items), selectinload(Order.customer)).where(Order.ref == ref)
+    )
+    if order is None:
+        raise RuleError(f"No order found with reference {ref}.")
+    return order
+
+
+def list_orders(
+    session: Session,
+    *,
+    customer: Customer | None = None,
+    statuses: list[OrderStatus] | None = None,
+    pickup_from: date | None = None,
+    pickup_to: date | None = None,
+    payment_status: PaymentStatus | None = None,
+    search: str | None = None,
+    limit: int = 200,
+) -> list[Order]:
+    q = select(Order).options(selectinload(Order.items), selectinload(Order.customer)).join(Order.customer)
+    if customer is not None:
+        q = q.where(Order.customer_id == customer.id)
+    if statuses:
+        q = q.where(Order.status.in_(statuses))
+    if pickup_from:
+        q = q.where(Order.pickup_date >= pickup_from)
+    if pickup_to:
+        q = q.where(Order.pickup_date <= pickup_to)
+    if payment_status:
+        q = q.where(Order.payment_status == payment_status)
+    if search:
+        like = f"%{search.strip()}%"
+        q = q.where(
+            or_(
+                Customer.name.ilike(like),
+                Customer.phone.ilike(like),
+                Customer.email.ilike(like),
+                Order.ref.ilike(like),
+                Order.notes.ilike(like),
+            )
+        )
+    q = q.order_by(Order.pickup_date, Order.created_at).limit(limit)
+    return list(session.scalars(q).unique().all())
+
+
+def loaves_booked_in_week(session: Session, day: date, exclude_order_id: uuid.UUID | None = None) -> int:
+    start, end = rules.week_bounds(day)
+    q = (
+        select(func.coalesce(func.sum(OrderItem.quantity), 0))
+        .join(Order, OrderItem.order_id == Order.id)
+        .where(Order.pickup_date >= start, Order.pickup_date <= end, Order.status != OrderStatus.CANCELLED)
+    )
+    if exclude_order_id is not None:
+        q = q.where(Order.id != exclude_order_id)
+    return int(session.scalar(q) or 0)
+
+
+# ---------------------------------------------------------------- quoting
+
+
+@dataclass(frozen=True)
+class Quote:
+    priced: rules.PricedOrder
+    pickup_date: date
+    window_key: str | None
+    window_label: str | None
+    cutoff: datetime | None
+
+    def as_dict(self, settings: Settings) -> dict:
+        return {
+            "items": [
+                {
+                    "item": line.item_name,
+                    "variant": line.variant,
+                    "quantity": line.quantity,
+                    "unit_price": formatting.format_money(line.unit_price),
+                    "line_total": formatting.format_money(line.line_total),
+                }
+                for line in self.priced.lines
+            ],
+            "total": formatting.format_money(self.priced.total),
+            "pickup": pickup_text(settings, self.pickup_date, self.window_label),
+            "change_deadline": formatting.format_datetime(self.cutoff, settings) if self.cutoff else None,
+        }
+
+
+def quote_order(
+    session: Session,
+    items: list[dict],
+    pickup_date: date,
+    *,
+    enforce_schedule: bool = True,
+    exclude_order_id: uuid.UUID | None = None,
+    settings: Settings | None = None,
+    now: datetime | None = None,
+) -> Quote:
+    """Validate and price an order without saving anything."""
+    settings = settings or get_settings()
+    now = now or clock.now()
+    priced = rules.price_items(settings, items)
+    window = rules.window_for_date(settings, pickup_date)
+    cutoff = None
+    if enforce_schedule:
+        check = rules.check_pickup_date(settings, pickup_date, now)
+        if not check.ok:
+            options = ", ".join(formatting.format_date(d) for d in rules.next_pickup_dates(settings, now, 4))
+            raise RuleError(f"{check.reason} Next open pickup dates: {options}.")
+        cutoff = check.cutoff
+    elif window is not None:
+        cutoff = rules.order_cutoff(settings, pickup_date)
+    rules.check_weekly_limit(settings, loaves_booked_in_week(session, pickup_date, exclude_order_id), priced.loaf_count)
+    return Quote(priced, pickup_date, window.key if window else None, window.label if window else None, cutoff)
+
+
+def pickup_text(settings: Settings, day: date, window_label: str | None) -> str:
+    return f"{formatting.format_date(day)}, {window_label}" if window_label else formatting.format_date(day)
+
+
+# ---------------------------------------------------------------- order changes
+
+
+def _apply_quote(order: Order, quote: Quote) -> None:
+    order.items.clear()
+    for position, line in enumerate(quote.priced.lines):
+        order.items.append(
+            OrderItem(
+                position=position,
+                item_key=line.item_key,
+                item_name=line.item_name,
+                variant=line.variant,
+                quantity=line.quantity,
+                unit_price=line.unit_price,
+                line_total=line.line_total,
+            )
+        )
+    order.total = quote.priced.total
+    order.pickup_date = quote.pickup_date
+    order.pickup_window = quote.window_key
+
+
+def snapshot(order: Order) -> dict:
+    return {
+        "ref": order.ref,
+        "status": order.status.value,
+        "payment_status": order.payment_status.value,
+        "payment_method": order.payment_method,
+        "pickup_date": order.pickup_date.isoformat(),
+        "pickup_window": order.pickup_window,
+        "total": str(order.total),
+        "notes": order.notes,
+        "items": [
+            {"item_key": i.item_key, "variant": i.variant, "quantity": i.quantity, "line_total": str(i.line_total)}
+            for i in order.items
+        ],
+    }
+
+
+def create_order(
+    session: Session,
+    customer: Customer,
+    items: list[dict],
+    pickup_date: date,
+    *,
+    actor: str,
+    notes: str | None = None,
+    payment_method: str | None = None,
+    source: OrderSource = OrderSource.text,
+    enforce_schedule: bool = True,
+) -> Order:
+    settings = get_settings()
+    if source == OrderSource.text and not customer.has_details:
+        raise RuleError("We need the customer's full name and email before the first order.")
+    if notes and not settings.allow_customizations:
+        notes = None
+    quote = quote_order(session, items, pickup_date, enforce_schedule=enforce_schedule)
+    order = Order(
+        customer=customer,
+        notes=(notes or "").strip() or None,
+        payment_method=rules.check_payment_method(settings, payment_method),
+        source=source,
+        status=OrderStatus.CREATED,
+        payment_status=PaymentStatus.unpaid,
+    )
+    _apply_quote(order, quote)
+    session.add(order)
+    session.flush()
+    audit(session, actor, "order_created", order, after=snapshot(order))
+    notify_order_event(session, order, "confirmed", actor)
+    return order
+
+
+def change_order(
+    session: Session,
+    order: Order,
+    *,
+    actor: str,
+    by_customer: bool,
+    items: list[dict] | None = None,
+    pickup_date: date | None = None,
+    notes: str | None = None,
+    payment_method: str | None = None,
+) -> Order:
+    settings = get_settings()
+    now = clock.now()
+    if by_customer:
+        rules.check_customer_can_modify(settings, order.status, order.pickup_date, now)
+    elif order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
+        raise RuleError(f"Order {order.ref} is {order.status.value} and can no longer be changed.")
+    before = snapshot(order)
+    new_items = (
+        items
+        if items is not None
+        else [{"item_key": i.item_key, "variant": i.variant, "quantity": i.quantity} for i in order.items]
+    )
+    new_date = pickup_date or order.pickup_date
+    # Customers are held to the schedule and cutoff; the baker may book any day.
+    quote = quote_order(session, new_items, new_date, enforce_schedule=by_customer, exclude_order_id=order.id)
+    _apply_quote(order, quote)
+    if notes is not None:
+        order.notes = notes.strip() or None
+    if payment_method is not None:
+        order.payment_method = rules.check_payment_method(settings, payment_method)
+    order.updated_at = now
+    session.flush()
+    audit(session, actor, "order_changed", order, before=before, after=snapshot(order))
+    notify_order_event(session, order, "changed", actor)
+    return order
+
+
+def cancel_order(session: Session, order: Order, *, actor: str, by_customer: bool, reason: str | None = None) -> Order:
+    settings = get_settings()
+    if by_customer:
+        rules.check_customer_can_modify(settings, order.status, order.pickup_date, clock.now())
+    rules.check_transition(order.status, OrderStatus.CANCELLED)
+    before = order.status
+    order.status = OrderStatus.CANCELLED
+    order.updated_at = clock.now()
+    session.flush()
+    audit(
+        session,
+        actor,
+        "order_cancelled",
+        order,
+        before={"status": before.value},
+        after={"status": "CANCELLED"},
+        reason=reason,
+    )
+    notify_order_event(session, order, "cancelled", actor)
+    return order
+
+
+def set_status(
+    session: Session, order: Order, new_status: OrderStatus, *, actor: str, reason: str | None = None
+) -> Order:
+    if new_status == OrderStatus.CANCELLED:
+        return cancel_order(session, order, actor=actor, by_customer=False, reason=reason)
+    rules.check_transition(order.status, new_status)
+    before = order.status
+    order.status = new_status
+    order.updated_at = clock.now()
+    session.flush()
+    audit(session, actor, "status_changed", order, before={"status": before.value}, after={"status": new_status.value})
+    return order
+
+
+def mark_paid(session: Session, order: Order, *, actor: str, method: str | None = None) -> Order:
+    settings = get_settings()
+    if order.status == OrderStatus.CANCELLED:
+        raise RuleError(f"Order {order.ref} is cancelled.")
+    if order.payment_status == PaymentStatus.paid:
+        raise RuleError(f"Order {order.ref} is already marked paid.")
+    before = {"payment_status": order.payment_status.value, "payment_method": order.payment_method}
+    order.payment_status = PaymentStatus.paid
+    if method:
+        order.payment_method = rules.check_payment_method(settings, method)
+    order.updated_at = clock.now()
+    session.flush()
+    audit(
+        session,
+        actor,
+        "marked_paid",
+        order,
+        before=before,
+        after={"payment_status": "paid", "payment_method": order.payment_method},
+    )
+    return order
+
+
+def mark_unpaid(session: Session, order: Order, *, actor: str) -> Order:
+    before = order.payment_status.value
+    order.payment_status = PaymentStatus.unpaid
+    order.updated_at = clock.now()
+    session.flush()
+    audit(session, actor, "marked_unpaid", order, before={"payment_status": before}, after={"payment_status": "unpaid"})
+    return order
+
+
+def message_customer(session: Session, phone: str, body: str, *, actor: str) -> None:
+    body = body.strip()
+    if not body:
+        raise RuleError("The message is empty.")
+    conversations.send_text(session, phone, body, author="baker")
+    audit(session, actor, "customer_messaged", phone=normalize_phone(phone), body=body)
+
+
+def set_handoff(session: Session, phone: str, on: bool, *, actor: str, reason: str | None = None) -> None:
+    conv = conversations.get_or_create_conversation(session, phone)
+    conv.handoff = on
+    conv.pending_action = None
+    session.flush()
+    audit(session, actor, "handoff_on" if on else "handoff_off", phone=conv.phone, reason=reason)
+
+
+# ---------------------------------------------------------------- planning
+
+
+def bake_summary(session: Session, start: date, end: date) -> list[dict]:
+    """Loaves to bake per pickup day, by item and variant (open orders only)."""
+    orders = list_orders(
+        session, statuses=[OrderStatus.CREATED, OrderStatus.IN_PROGRESS], pickup_from=start, pickup_to=end
+    )
+    days: dict[date, dict[str, int]] = {}
+    for order in orders:
+        bucket = days.setdefault(order.pickup_date, {})
+        for item in order.items:
+            label = item.item_name + (f" ({item.variant})" if item.variant else "")
+            bucket[label] = bucket.get(label, 0) + item.quantity
+    return [
+        {
+            "pickup_date": d.isoformat(),
+            "day": formatting.format_date(d),
+            "loaves": counts,
+            "total": sum(counts.values()),
+        }
+        for d, counts in sorted(days.items())
+    ]
+
+
+# ---------------------------------------------------------------- notifications
+
+
+def describe_items(order: Order) -> str:
+    return ", ".join(f"{i.quantity} x {i.item_name}" + (f" ({i.variant})" if i.variant else "") for i in order.items)
+
+
+def _template_values(settings: Settings, order: Order, action: str) -> dict:
+    customer = order.customer
+    window = settings.windows.get(order.pickup_window) if order.pickup_window else None
+    return {
+        "business_name": settings.business_name,
+        "ref": order.ref,
+        "action": action,
+        "name": (customer.name or "there").split()[0] if customer else "there",
+        "items": describe_items(order),
+        "item_lines": "\n".join(
+            f"- {i.quantity} x {i.item_name}"
+            + (f" ({i.variant})" if i.variant else "")
+            + f"  {formatting.format_money(i.line_total)}"
+            for i in order.items
+        ),
+        "total": formatting.format_money(order.total),
+        "pickup": pickup_text(settings, order.pickup_date, window.label if window else None),
+        "payment_line": settings.payment_instructions,
+        "location_line": settings.pickup_location_note,
+        "notes": order.notes or "",
+    }
+
+
+def notify_order_event(session: Session, order: Order, action: str, actor: str) -> None:
+    """Text and email the customer, and text the baker, about a new, changed or cancelled order."""
+    settings = get_settings()
+    session.refresh(order, ["customer"])
+    values = _template_values(settings, order, action)
+    customer = order.customer
+    t = settings.templates
+
+    if action == "cancelled":
+        text = t.get("cancellation_text", "{business_name}: order {ref} cancelled.").format(**values)
+        body = t.get("cancellation_email_body", text).format(**values)
+    else:
+        text = t.get("confirmation_text", "{business_name}: order {ref} {action}.").format(**values)
+        body = t.get("confirmation_email_body", text).format(**values)
+    subject = t.get("confirmation_email_subject", "{business_name} order {ref} {action}").format(**values)
+
+    # Text the customer (orders with a real phone only; walk-ups may have none).
+    if customer and customer.phone and "text" in settings.confirmation_channels:
+        conversations.send_text(session, customer.phone, " ".join(text.split()), author="system")
+    if customer and customer.email and "email" in settings.confirmation_channels:
+        send_email(session, customer.email, subject, body, order)
+
+    # Text the baker. New orders always notify her, including ones she entered by hand,
+    # so every order shows up on her phone. Changes and cancellations she made herself do not.
+    if action == "confirmed" or actor not in ("baker", "baker agent"):
+        conversations.send_text(
+            session, get_secrets().baker_phone, baker_order_text(order, action, values), author="system"
+        )
+
+
+def baker_order_text(order: Order, action: str, values: dict) -> str:
+    customer = order.customer
+    who = (customer.name if customer and customer.name else None) or (customer.phone if customer else None) or "walk-up"
+    contact = f" ({customer.phone})" if customer and customer.phone and customer.name else ""
+    if action == "confirmed":
+        kind = "New manual order" if order.source == OrderSource.manual else "New order"
+        text = f"{kind} {order.ref} from {who}{contact}: {values['items']}. Pickup {values['pickup']}. Total {values['total']}."
+    else:
+        text = f"Order {order.ref} {action} by {who}{contact}: {values['items']}. Pickup {values['pickup']}. Total {values['total']}."
+    if order.notes:
+        text += f" Notes: {order.notes}"
+    return text
+
+
+def send_email(session: Session, to: str, subject: str, body: str, order: Order | None = None) -> None:
+    row = EmailOutbox(to_address=to, subject=subject, body=body, order_id=order.id if order else None)
+    session.add(row)
+    try:
+        messaging.email().deliver(to, subject, body)
+    except Exception as exc:  # keep the order even if email fails
+        row.status = "failed"
+        audit(session, "system", "email_failed", order, to=to, error=str(exc))
+
+
+def alert_baker(session: Session, text: str) -> None:
+    conversations.send_text(session, get_secrets().baker_phone, text, author="system")
