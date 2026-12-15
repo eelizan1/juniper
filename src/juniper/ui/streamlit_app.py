@@ -49,7 +49,7 @@ if password_problem:
 # seconds on a remote database. Streamlit keeps the previous run's elements on the page, faded, until a
 # run replaces them, so a rerun after login left the login screen showing during that wait. Instead the
 # dashboard is drawn in the same run as the accepted password: the login screen is cleared at once and a
-# spinner stands in until the run finishes.
+# spinner stands in until the Text simulator tab has rendered.
 just_logged_in = False
 if not st.session_state.get("authed"):
     login_slot = st.empty()
@@ -197,6 +197,13 @@ with tab_chat:
         with st.spinner("Juniper is typing..."):
             router.handle_inbound(phone, prompt)
         st.rerun()
+
+# The Text simulator tab is what shows first, so drop the login spinner as soon as it has rendered
+# instead of waiting for the other tabs' queries.
+if loading_spinner is not None:
+    loading_spinner.__exit__(None, None, None)
+    loading_spinner = None
+loading_slot.empty()
 
 # ---------------------------------------------------------------- orders
 
@@ -504,9 +511,3 @@ with tab_audit:
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     else:
         st.caption("Nothing logged yet.")
-
-# ---------------------------------------------------------------- end of run
-
-if loading_spinner is not None:
-    loading_spinner.__exit__(None, None, None)
-loading_slot.empty()
