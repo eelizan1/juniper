@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -22,8 +23,18 @@ def settings():
 
 
 @pytest.fixture
-def session(tmp_path):
-    db.configure(f"sqlite:///{tmp_path / 'test.db'}")
+def fresh_db(tmp_path):
+    """An empty database: a temporary SQLite file, or TEST_DATABASE_URL (for example Postgres in CI) wiped clean."""
+    url = os.environ.get("TEST_DATABASE_URL", "").strip()
+    if url:
+        db.configure(url)
+        db.reset_database()
+    else:
+        db.configure(f"sqlite:///{tmp_path / 'test.db'}")
+
+
+@pytest.fixture
+def session(fresh_db):
     with db.session_scope() as s:
         yield s
 
