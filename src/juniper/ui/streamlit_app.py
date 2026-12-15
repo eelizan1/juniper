@@ -5,8 +5,10 @@ A thin client over the juniper package. Run with: juniper demo
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
+import time
 from datetime import date, timedelta
 
 import pandas as pd
@@ -45,18 +47,91 @@ if password_problem:
     st.error(f"{password_problem} Set it in the app's secrets, then reboot the app.")
     st.stop()
 
+# A reload starts a new Streamlit session, which forgets st.session_state. To stay signed in across
+# reloads, a successful login also sets a browser cookie holding an expiry time and an HMAC of it keyed
+# by the demo password. Changing JUNIPER_APP_PASSWORD signs everyone out.
+AUTH_COOKIE = "juniper_auth"
+AUTH_DAYS = 7
+
+
+def _auth_signature(expires: int) -> str:
+    return hmac.new(secrets.app_password.encode(), f"juniper-login:{expires}".encode(), hashlib.sha256).hexdigest()
+
+
+def _auth_token() -> str:
+    expires = int(time.time()) + AUTH_DAYS * 86400
+    return f"{expires}.{_auth_signature(expires)}"
+
+
+def _auth_token_valid(token: str | None) -> bool:
+    try:
+        expires_text, signature = (token or "").split(".", 1)
+        expires = int(expires_text)
+    except ValueError:
+        return False
+    return expires > time.time() and hmac.compare_digest(signature, _auth_signature(expires))
+
+
+def _set_auth_cookie(value: str, max_age: int) -> None:
+    """Write the cookie from the browser. The HTML iframe shares the app's origin, so it can set it."""
+    script = (
+        "<script>"
+        "const secure = window.parent.location.protocol === 'https:' ? '; Secure' : '';"
+        f"window.parent.document.cookie = '{AUTH_COOKIE}={value}; Max-Age={max_age}; Path=/; SameSite=Strict' + secure;"
+        "</script>"
+    )
+    if hasattr(st, "iframe"):  # Streamlit 1.5x and later
+        st.iframe(script, height=1)
+    else:
+        import streamlit.components.v1 as components
+
+        components.html(script, height=0)
+
+
+# st.context.cookies is read once when the page loads, so after "Log out" the old cookie is still listed
+# until the next reload. The logged_out flag keeps it from signing the user straight back in.
+if (
+    not st.session_state.get("authed")
+    and not st.session_state.get("logged_out")
+    and _auth_token_valid(st.context.cookies.get(AUTH_COOKIE))
+):
+    st.session_state.authed = True
+
+# Right after login the first dashboard run queries the database for every tab, which can take a few
+# seconds on a remote database. Streamlit keeps the previous run's elements on the page, faded, until a
+# run replaces them, so a rerun after login left the login screen showing during that wait. Instead the
+# dashboard is drawn in the same run as the accepted password: the login screen is cleared at once and a
+# spinner stands in until the Text simulator tab has rendered.
+just_logged_in = False
 if not st.session_state.get("authed"):
-    st.title(settings.business_name)
-    st.caption("Juniper demo. Enter the shared password to continue.")
-    with st.form("login"):
-        password = st.text_input("Password", type="password")
-        if st.form_submit_button("Enter"):
-            if hmac.compare_digest(password.encode(), secrets.app_password.encode()):
-                st.session_state.authed = True
-                st.rerun()
-            else:
-                st.error("Wrong password.")
-    st.stop()
+    if st.session_state.get("logged_out") and not st.session_state.get("auth_cookie_cleared"):
+        _set_auth_cookie("", 0)
+        st.session_state.auth_cookie_cleared = True
+    login_slot = st.empty()
+    with login_slot.container():
+        st.title(settings.business_name)
+        st.caption("Juniper demo. Enter the shared password to continue.")
+        with st.form("login"):
+            password = st.text_input("Password", type="password")
+            if st.form_submit_button("Enter"):
+                if hmac.compare_digest(password.encode(), secrets.app_password.encode()):
+                    st.session_state.authed = True
+                    just_logged_in = True
+                else:
+                    st.error("Wrong password.")
+    if not just_logged_in:
+        st.stop()
+    login_slot.empty()
+    st.session_state.logged_out = False
+    st.session_state.auth_cookie_cleared = False
+    _set_auth_cookie(_auth_token(), AUTH_DAYS * 86400)
+
+loading_slot = st.empty()
+loading_spinner = None
+if just_logged_in:
+    with loading_slot.container():
+        loading_spinner = st.spinner("Loading the dashboard...")
+        loading_spinner.__enter__()
 
 # ---------------------------------------------------------------- helpers
 
@@ -118,6 +193,10 @@ with st.sidebar:
         st.warning("ANTHROPIC_API_KEY is not set. Chat replies will fail and hand off to the baker.")
     st.caption(f"Model: {secrets.model}, effort {secrets.effort}")
     st.caption(f"Baker phone: {secrets.baker_phone}")
+    if st.button("Log out"):
+        st.session_state.authed = False
+        st.session_state.logged_out = True
+        st.rerun()
 
     st.divider()
     if st.button("Load sample data"):
@@ -180,6 +259,13 @@ with tab_chat:
         with st.spinner("Juniper is typing..."):
             router.handle_inbound(phone, prompt)
         st.rerun()
+
+# The Text simulator tab is what shows first, so drop the login spinner as soon as it has rendered
+# instead of waiting for the other tabs' queries.
+if loading_spinner is not None:
+    loading_spinner.__exit__(None, None, None)
+    loading_spinner = None
+loading_slot.empty()
 
 # ---------------------------------------------------------------- orders
 
