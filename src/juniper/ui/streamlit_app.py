@@ -1,4 +1,4 @@
-"""Juniper demo UI: a text-message simulator plus the baker's views.
+"""Juniper demo UI: the baker's assistant chat, a text-message simulator and the baker's views.
 
 A thin client over the juniper package. Run with: juniper demo
 """
@@ -214,15 +214,118 @@ with st.sidebar:
 
 show_flash()
 
-tab_chat, tab_orders, tab_calendar, tab_convos, tab_email, tab_audit = st.tabs(
-    ["Text simulator", "Orders", "Calendar", "Conversations", "Emails sent", "Audit log"]
+tab_assistant, tab_chat, tab_orders, tab_calendar, tab_convos, tab_email, tab_audit = st.tabs(
+    ["Baker assistant", "Text simulator", "Orders", "Calendar", "Conversations", "Emails sent", "Audit log"]
 )
+
+# ---------------------------------------------------------------- baker assistant
+
+# Quick asks shown as buttons above the chat. Each one is sent to Juniper as if the baker typed it.
+ASSISTANT_SHORTCUTS = {
+    "Today's pickups": "What pickups do I have today?",
+    "What to bake": "What do I need to bake this week?",
+    "Unpaid orders": "Which open orders are still unpaid?",
+    "New orders": "List the orders that are still in CREATED.",
+}
+
+
+def render_baker_messages(phone: str) -> None:
+    """The baker's own thread with Juniper, labeled from her side."""
+    with session_scope() as s:
+        conv = conversations.get_conversation(s, phone)
+        msgs = conversations.recent_messages(s, conv, limit=200) if conv else []
+        rows = [(m.direction, m.author, m.body, m.sent_at) for m in msgs]
+    if not rows:
+        st.caption(
+            "No messages yet. Ask Juniper about your orders, record a payment, enter a walk-up sale, "
+            "message a customer, or try one of the buttons above."
+        )
+    for direction, author, body, sent_at in rows:
+        if direction == Direction.inbound:
+            with st.chat_message("user"):
+                st.write(body)
+                st.caption(f"You, {local_time(sent_at)}")
+        else:
+            label = "Juniper (alert)" if author == "system" else "Juniper"
+            with st.chat_message("assistant"):
+                st.write(body)
+                st.caption(f"{label}, {local_time(sent_at)}")
+
+
+def ask_assistant(text: str) -> None:
+    with st.spinner("Juniper is working on it..."):
+        router.handle_inbound(secrets.baker_phone, text)
+    st.rerun()
+
+
+with tab_assistant:
+    baker_phone = secrets.baker_phone
+    chat_col, glance_col = st.columns([3, 1])
+
+    with glance_col:
+        st.markdown("#### At a glance")
+        today = rules.local_today(settings, clock.now())
+        with session_scope() as s:
+            open_orders = orders.list_orders(s, statuses=[OrderStatus.CREATED, OrderStatus.IN_PROGRESS])
+            todays = [o for o in open_orders if o.pickup_date == today]
+            week = orders.bake_summary(s, today, today + timedelta(days=6))
+            unpaid = sum(float(o.total) for o in open_orders if o.payment_status == PaymentStatus.unpaid)
+            open_count = len(open_orders)
+        st.metric("Pickups today", len(todays))
+        st.metric("Open orders", open_count)
+        st.metric("Loaves next 7 days", sum(d["total"] for d in week))
+        st.metric("Unpaid (open orders)", f"${unpaid:,.2f}")
+        st.caption("Changes you make here also show in the Orders, Calendar and Audit log tabs.")
+
+    with chat_col:
+        st.subheader("Baker assistant")
+        st.caption(
+            "Your back-office assistant. This is the same conversation as texting Juniper from your phone. "
+            "Juniper reads back every change and waits for your yes before saving it."
+        )
+
+        clicked = None
+        shortcut_cols = st.columns(len(ASSISTANT_SHORTCUTS))
+        for col, (label, ask) in zip(shortcut_cols, ASSISTANT_SHORTCUTS.items(), strict=True):
+            if col.button(label, key=f"assistant_shortcut_{label}", use_container_width=True):
+                clicked = ask
+
+        with session_scope() as s:
+            conv = conversations.get_conversation(s, baker_phone)
+            pending = conv.pending_action if conv else None
+        if pending:
+            with st.container(border=True):
+                st.markdown("**Waiting for your OK**")
+                st.write(pending["summary"])
+                y, n, _ = st.columns([1, 1, 3])
+                if y.button("Confirm", type="primary", key="assistant_confirm"):
+                    clicked = "Yes"
+                if n.button("Discard", key="assistant_discard"):
+                    clicked = "No"
+
+        with st.container(height=520):
+            render_baker_messages(baker_phone)
+
+        typed = st.chat_input("Message Juniper", key="assistant_input")
+        request = typed or clicked
+        if request:
+            ask_assistant(request)
+
+# The Baker assistant tab is what shows first, so drop the login spinner as soon as it has rendered
+# instead of waiting for the other tabs' queries.
+if loading_spinner is not None:
+    loading_spinner.__exit__(None, None, None)
+    loading_spinner = None
+loading_slot.empty()
 
 # ---------------------------------------------------------------- text simulator
 
 with tab_chat:
     st.subheader("Text Juniper")
-    st.caption("Pretend to be a customer or the baker. The sender's phone number decides who Juniper talks to.")
+    st.caption(
+        "Pretend to be a customer or the baker. The sender's phone number decides who Juniper talks to. "
+        "The baker can also use the Baker assistant tab."
+    )
 
     with session_scope() as s:
         known = s.execute(
@@ -254,18 +357,11 @@ with tab_chat:
     with chat_box:
         render_messages(phone)
 
-    prompt = st.chat_input(f"Text from {phone}")
+    prompt = st.chat_input(f"Text from {phone}", key="simulator_input")
     if prompt:
         with st.spinner("Juniper is typing..."):
             router.handle_inbound(phone, prompt)
         st.rerun()
-
-# The Text simulator tab is what shows first, so drop the login spinner as soon as it has rendered
-# instead of waiting for the other tabs' queries.
-if loading_spinner is not None:
-    loading_spinner.__exit__(None, None, None)
-    loading_spinner = None
-loading_slot.empty()
 
 # ---------------------------------------------------------------- orders
 
