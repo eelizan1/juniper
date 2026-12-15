@@ -79,7 +79,8 @@ def _serve(args: argparse.Namespace) -> int:
     secrets = get_secrets()
     configure()
     messaging.sms()  # fail now, not on the first text, if the Twilio settings are incomplete
-    print(f"SMS provider: {secrets.sms_provider}. Webhook: POST {secrets.public_base_url or ''}{WEBHOOK_PATH}")
+    sms_mode = "Twilio" if secrets.twilio_sms_enabled else "simulator (ENABLE_SMS_TWILIO is off)"
+    print(f"SMS: {sms_mode}. Webhook: POST {secrets.public_base_url or ''}{WEBHOOK_PATH}")
     uvicorn.run(create_app(secrets), host=args.host, port=args.port)
     return 0
 

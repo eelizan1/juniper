@@ -1,6 +1,6 @@
 # Real SMS with Twilio
 
-Juniper runs with simulated texts by default. Setting `SMS_PROVIDER=twilio` sends replies through
+Juniper runs with simulated texts by default. Setting `ENABLE_SMS_TWILIO=true` sends replies through
 the Twilio REST API, and `juniper serve` starts a small web server that receives texts from Twilio.
 
 ## How it fits together
@@ -66,7 +66,7 @@ Set these in `.env` locally or in the hosting provider's settings. Never commit 
 
 | Variable | Value |
 | --- | --- |
-| `SMS_PROVIDER` | `twilio` (blank or `stub` keeps the simulator) |
+| `ENABLE_SMS_TWILIO` | `true` (`false` or blank keeps the simulator; also accepts 1, 0, yes, no) |
 | `TWILIO_ACCOUNT_SID` | Account SID from the console |
 | `TWILIO_AUTH_TOKEN` | Auth Token from the console; also used to check webhook signatures |
 | `TWILIO_PHONE_NUMBER` | The number you bought, in E.164 form (`+1` and ten digits) |
@@ -105,7 +105,7 @@ pip install -e ".[twilio]"
    HTTP POST, and save. If the number belongs to a Messaging Service, set the same URL in the
    service's Integration settings instead (or choose "Defer to sender's webhook" there).
 5. Text the number from your phone. `juniper -v serve` logs each request, each agent tool call and
-   the Twilio message SID of every reply. `GET /healthz` reports which SMS provider is active.
+   the Twilio message SID of every reply. `GET /healthz` reports whether texts go to Twilio or the simulator.
 
 To try the baker side, set `JUNIPER_BAKER_PHONE` to your own number and text from it.
 
@@ -141,5 +141,5 @@ opt-in keywords.
 
 ## Going back to the simulator
 
-Unset `SMS_PROVIDER` (or set it to `stub`). The Streamlit demo and `juniper chat` work as before,
+Set `ENABLE_SMS_TWILIO=false` (or leave it blank). The Streamlit demo and `juniper chat` work as before,
 and the test suite always uses the simulator whatever `.env` says.

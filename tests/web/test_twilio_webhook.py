@@ -41,7 +41,7 @@ def client(tmp_path):
     db.configure(f"sqlite:///{tmp_path / 'web.db'}")
     secrets = replace(
         get_secrets(),
-        sms_provider="twilio",
+        twilio_sms_enabled=True,
         twilio_auth_token=TOKEN,
         twilio_phone_number=JUNIPER_NUMBER,
         public_base_url=BASE_URL,
@@ -154,4 +154,4 @@ def test_carrier_keyword():
 
 
 def test_healthz(client):
-    assert client.get("/healthz").json() == {"status": "ok", "sms_provider": "twilio"}
+    assert client.get("/healthz").json() == {"status": "ok", "sms": "twilio"}

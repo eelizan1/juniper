@@ -30,7 +30,7 @@ def session(tmp_path):
 
 @pytest.fixture(autouse=True)
 def simulated_sms():
-    """Never send a real text from a test, whatever SMS_PROVIDER a local .env sets."""
+    """Never send a real text from a test, whatever ENABLE_SMS_TWILIO a local .env sets."""
     messaging.set_transports(sms=messaging.SimulatorSmsTransport())
     yield
 

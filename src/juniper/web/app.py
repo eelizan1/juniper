@@ -4,7 +4,7 @@ Twilio posts each inbound text to POST /webhooks/twilio/sms as a form. The handl
 X-Twilio-Signature header, drops retries of a MessageSid it has already accepted, and answers
 with empty TwiML straight away. The message then goes through router.handle_inbound, the same
 path the simulator and `juniper chat` use, in a background task, and replies go out through the
-SMS transport (the Twilio REST API when SMS_PROVIDER=twilio). Agent turns can take longer than
+SMS transport (the Twilio REST API when ENABLE_SMS_TWILIO=true). Agent turns can take longer than
 Twilio's 15 second webhook timeout, which is why nothing is answered inline.
 
 Run it with `juniper serve`.
@@ -83,7 +83,7 @@ def create_app(secrets: Secrets | None = None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
-        return {"status": "ok", "sms_provider": secrets.sms_provider}
+        return {"status": "ok", "sms": "twilio" if secrets.twilio_sms_enabled else "simulator"}
 
     @app.post(WEBHOOK_PATH)
     async def twilio_sms(request: Request, background: BackgroundTasks) -> Response:

@@ -3,7 +3,7 @@
 Every message is recorded in the database by the conversation and notification code.
 A transport only delivers it. By default the SMS transport is the simulator (the Streamlit
 chat reads the messages table) and email goes to the outbox table (the Streamlit app shows
-it). Set SMS_PROVIDER=twilio to send real texts through Twilio; see docs/twilio.md.
+it). Set ENABLE_SMS_TWILIO=true to send real texts through Twilio; see docs/twilio.md.
 Tests and other callers can swap transports with set_transports().
 """
 
@@ -99,8 +99,8 @@ class ResendEmailTransport:  # pragma: no cover - placeholder for production
 
 
 def build_sms_transport(secrets: Secrets) -> SmsTransport:
-    """The SMS transport SMS_PROVIDER asks for. The simulator unless it says twilio."""
-    if secrets.sms_provider != "twilio":
+    """The Twilio transport when ENABLE_SMS_TWILIO is true, otherwise the simulator."""
+    if not secrets.twilio_sms_enabled:
         return SimulatorSmsTransport()
     missing = [
         name
@@ -112,7 +112,7 @@ def build_sms_transport(secrets: Secrets) -> SmsTransport:
         if not value
     ]
     if missing:
-        raise ValueError(f"SMS_PROVIDER=twilio needs these environment variables: {', '.join(missing)}")
+        raise ValueError(f"ENABLE_SMS_TWILIO=true needs these environment variables: {', '.join(missing)}")
     return TwilioSmsTransport(secrets.twilio_account_sid, secrets.twilio_auth_token, secrets.twilio_phone_number)
 
 

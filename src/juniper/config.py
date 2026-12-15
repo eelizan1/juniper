@@ -76,8 +76,8 @@ class Secrets:
     database_url: str
     model: str
     effort: str
-    # SMS delivery: "stub" (default, nothing leaves the machine) or "twilio".
-    sms_provider: str = "stub"
+    # Real SMS through Twilio. Off by default: texts stay in the simulator.
+    twilio_sms_enabled: bool = False
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_phone_number: str = ""
@@ -86,7 +86,8 @@ class Secrets:
     public_base_url: str = ""
 
 
-SMS_PROVIDERS = ("stub", "twilio")
+TRUE_VALUES = ("true", "1", "yes", "on")
+FALSE_VALUES = ("false", "0", "no", "off")
 
 
 def _parse_time(value: str) -> time:
@@ -146,10 +147,19 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(name, "").strip() or default
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    """A true/false environment variable (true, false, 1, 0, yes, no, on, off; any case). Blank means default."""
+    value = _env(name, "").lower()
+    if not value:
+        return default
+    if value in TRUE_VALUES:
+        return True
+    if value in FALSE_VALUES:
+        return False
+    raise ValueError(f"{name} must be true or false, not {value!r}")
+
+
 def load_secrets() -> Secrets:
-    sms_provider = _env("SMS_PROVIDER", "stub").lower()
-    if sms_provider not in SMS_PROVIDERS:
-        raise ValueError(f"SMS_PROVIDER must be one of {', '.join(SMS_PROVIDERS)}, not {sms_provider!r}")
     twilio_number = _env("TWILIO_PHONE_NUMBER", "")
     return Secrets(
         baker_phone=normalize_phone(_env("JUNIPER_BAKER_PHONE", "+15550000001")),
@@ -157,7 +167,7 @@ def load_secrets() -> Secrets:
         database_url=_env("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
         model=_env("JUNIPER_MODEL", "claude-sonnet-5-5"),
         effort=_env("JUNIPER_EFFORT", "medium"),
-        sms_provider=sms_provider,
+        twilio_sms_enabled=_env_flag("ENABLE_SMS_TWILIO"),
         twilio_account_sid=_env("TWILIO_ACCOUNT_SID", ""),
         twilio_auth_token=_env("TWILIO_AUTH_TOKEN", ""),
         twilio_phone_number=normalize_phone(twilio_number) if twilio_number else "",

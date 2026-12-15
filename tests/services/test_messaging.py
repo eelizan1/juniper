@@ -17,7 +17,7 @@ FROM = "+15550009999"
 def twilio_secrets(**changes):
     base = replace(
         get_secrets(),
-        sms_provider="twilio",
+        twilio_sms_enabled=True,
         twilio_account_sid="ACtest",
         twilio_auth_token="test-token",
         twilio_phone_number=FROM,
@@ -25,30 +25,59 @@ def twilio_secrets(**changes):
     return replace(base, **changes)
 
 
-def test_stub_is_the_default(monkeypatch):
-    monkeypatch.delenv("SMS_PROVIDER", raising=False)
+def test_simulator_is_the_default(monkeypatch):
+    monkeypatch.delenv("ENABLE_SMS_TWILIO", raising=False)
     secrets = load_secrets()
-    assert secrets.sms_provider == "stub"
+    assert secrets.twilio_sms_enabled is False
     assert isinstance(build_sms_transport(secrets), SimulatorSmsTransport)
 
 
-def test_blank_provider_means_stub(monkeypatch):
-    monkeypatch.setenv("SMS_PROVIDER", "")
-    assert load_secrets().sms_provider == "stub"
+def test_flag_off_with_blank_twilio_settings_uses_simulator(monkeypatch):
+    for name in (
+        "ENABLE_SMS_TWILIO",
+        "TWILIO_ACCOUNT_SID",
+        "TWILIO_AUTH_TOKEN",
+        "TWILIO_PHONE_NUMBER",
+        "PUBLIC_BASE_URL",
+    ):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("ENABLE_SMS_TWILIO", "false")
+    secrets = load_secrets()
+    assert secrets.twilio_sms_enabled is False
+    assert secrets.twilio_phone_number == ""
+    assert isinstance(build_sms_transport(secrets), SimulatorSmsTransport)
 
 
-def test_unknown_provider_is_refused(monkeypatch):
-    monkeypatch.setenv("SMS_PROVIDER", "carrier-pigeon")
-    with pytest.raises(ValueError, match="SMS_PROVIDER"):
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("", False),
+        ("false", False),
+        ("0", False),
+        ("No", False),
+        ("true", True),
+        ("TRUE", True),
+        ("1", True),
+        ("yes", True),
+    ],
+)
+def test_enable_flag_values(monkeypatch, value, expected):
+    monkeypatch.setenv("ENABLE_SMS_TWILIO", value)
+    assert load_secrets().twilio_sms_enabled is expected
+
+
+def test_invalid_flag_is_refused(monkeypatch):
+    monkeypatch.setenv("ENABLE_SMS_TWILIO", "maybe")
+    with pytest.raises(ValueError, match="ENABLE_SMS_TWILIO must be true or false"):
         load_secrets()
 
 
 def test_twilio_env_is_read_and_normalized(monkeypatch):
-    monkeypatch.setenv("SMS_PROVIDER", "Twilio")
+    monkeypatch.setenv("ENABLE_SMS_TWILIO", "true")
     monkeypatch.setenv("TWILIO_PHONE_NUMBER", "(555) 000-9999")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.ngrok.app/")
     secrets = load_secrets()
-    assert secrets.sms_provider == "twilio"
+    assert secrets.twilio_sms_enabled is True
     assert secrets.twilio_phone_number == FROM
     assert secrets.public_base_url == "https://example.ngrok.app"
 

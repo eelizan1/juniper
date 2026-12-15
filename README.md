@@ -9,7 +9,7 @@ conversations, and plain Python code decides every price, total, pickup window, 
 
 > Status: working MVP demo. By default text messages and email are simulated (a chat simulator and
 > an on-screen outbox), and the data lives in SQLite. Real SMS through Twilio can be turned on with
-> `SMS_PROVIDER=twilio` (see [docs/twilio.md](docs/twilio.md)). Interfaces for a transactional email
+> `ENABLE_SMS_TWILIO=true` (see [docs/twilio.md](docs/twilio.md)). Interfaces for a transactional email
 > service and Postgres are already in place.
 
 ## Features
