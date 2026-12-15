@@ -16,12 +16,29 @@ _engine: Engine | None = None
 _SessionLocal: sessionmaker | None = None
 
 
+def normalize_url(url: str) -> str:
+    """Point postgres:// and postgresql:// URLs (as Supabase and Render give them) at the psycopg 3 driver."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix) :]
+    return url
+
+
+def _engine_kwargs(url: str) -> dict:
+    if url.startswith("sqlite"):
+        return {"connect_args": {"check_same_thread": False}}
+    if url.startswith("postgresql+psycopg"):
+        # pool_pre_ping drops connections a pooler or an idle timeout closed. prepare_threshold=None turns
+        # off server-side prepared statements, which a transaction pooler (Supabase port 6543) cannot keep.
+        return {"pool_pre_ping": True, "connect_args": {"prepare_threshold": None}}
+    return {"pool_pre_ping": True}
+
+
 def configure(database_url: str | None = None) -> Engine:
     """Create the engine (once) and the tables if they do not exist yet."""
     global _engine, _SessionLocal
-    url = database_url or get_secrets().database_url
-    kwargs = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {}
-    _engine = create_engine(url, **kwargs)
+    url = normalize_url(database_url or get_secrets().database_url)
+    _engine = create_engine(url, **_engine_kwargs(url))
     if url.startswith("sqlite"):
 
         @event.listens_for(_engine, "connect")
@@ -30,6 +47,7 @@ def configure(database_url: str | None = None) -> Engine:
 
     Base.metadata.create_all(_engine)
     _add_missing_columns(_engine)
+    _lock_down_tables(_engine)
     _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _engine
 
@@ -48,6 +66,21 @@ def _add_missing_columns(engine: Engine) -> None:
                 col_type = column.type.compile(dialect=engine.dialect)
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {col_type}"))
+
+
+def _lock_down_tables(engine: Engine) -> None:
+    """Turn on row level security on Postgres, with no policies.
+
+    Juniper connects as the tables' owner, which row level security does not restrict. Other roles get no
+    rows, which keeps the tables closed to Supabase's public Data API (the anon and authenticated roles).
+    """
+    if engine.dialect.name != "postgresql":
+        return
+    from sqlalchemy import text
+
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            conn.execute(text(f'ALTER TABLE "{table.name}" ENABLE ROW LEVEL SECURITY'))
 
 
 def get_engine() -> Engine:
@@ -75,3 +108,4 @@ def reset_database() -> None:
     engine = get_engine()
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
+    _lock_down_tables(engine)

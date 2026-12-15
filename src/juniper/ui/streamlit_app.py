@@ -5,6 +5,7 @@ A thin client over the juniper package. Run with: juniper demo
 
 from __future__ import annotations
 
+import hmac
 import os
 from datetime import date, timedelta
 
@@ -38,13 +39,19 @@ st.set_page_config(page_title="Juniper", layout="wide")
 
 # ---------------------------------------------------------------- password gate
 
+password_problem = secrets.app_password_problem()
+if password_problem:
+    st.title(settings.business_name)
+    st.error(f"{password_problem} Set it in the app's secrets, then reboot the app.")
+    st.stop()
+
 if not st.session_state.get("authed"):
     st.title(settings.business_name)
     st.caption("Juniper demo. Enter the shared password to continue.")
     with st.form("login"):
         password = st.text_input("Password", type="password")
         if st.form_submit_button("Enter"):
-            if password == secrets.app_password:
+            if hmac.compare_digest(password.encode(), secrets.app_password.encode()):
                 st.session_state.authed = True
                 st.rerun()
             else:

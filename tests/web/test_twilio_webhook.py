@@ -37,8 +37,7 @@ def sms():
 
 
 @pytest.fixture
-def client(tmp_path):
-    db.configure(f"sqlite:///{tmp_path / 'web.db'}")
+def client(fresh_db):
     secrets = replace(
         get_secrets(),
         twilio_sms_enabled=True,

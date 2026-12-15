@@ -2,7 +2,6 @@
 
 from types import SimpleNamespace
 
-import pytest
 from sqlalchemy import select
 
 from juniper.agents import base
@@ -37,11 +36,6 @@ class FakeClient:
         content = self.script.pop(0)
         stop = "tool_use" if any(b.type == "tool_use" for b in content) else "end_turn"
         return SimpleNamespace(content=content, stop_reason=stop)
-
-
-@pytest.fixture
-def fresh_db(tmp_path):
-    db.configure(f"sqlite:///{tmp_path / 'agents.db'}")
 
 
 def use(monkeypatch, script):
