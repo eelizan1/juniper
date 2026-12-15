@@ -100,8 +100,8 @@ if (
 # Right after login the first dashboard run queries the database for every tab, which can take a few
 # seconds on a remote database. Streamlit keeps the previous run's elements on the page, faded, until a
 # run replaces them, so a rerun after login left the login screen showing during that wait. Instead the
-# dashboard is drawn in the same run as the accepted password: the login screen is cleared at once and a
-# spinner stands in until the Text simulator tab has rendered.
+# dashboard is drawn in the same run as the accepted password: the login screen is cleared at once and the
+# loading overlay below covers the page until the run finishes.
 just_logged_in = False
 if not st.session_state.get("authed"):
     if st.session_state.get("logged_out") and not st.session_state.get("auth_cookie_cleared"):
@@ -126,12 +126,35 @@ if not st.session_state.get("authed"):
     st.session_state.auth_cookie_cleared = False
     _set_auth_cookie(_auth_token(), AUTH_DAYS * 86400)
 
+# Until the first full run of a session has finished (after typing the password or after a reload with the
+# login cookie), the main area shows only a spinner: the CSS hides the tabs and headers next to it while the
+# sidebar stays usable. The overlay has no background of its own, so it shows the app's background in
+# light and dark themes. It is removed at the very end of the script, once every tab has loaded.
+LOADING_OVERLAY = """
+<style>
+[data-testid="stMain"]:has(.juniper-loading)
+    [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > :not(:has(.juniper-loading)) {
+    display: none;
+}
+.juniper-loading {
+    min-height: 70vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem;
+    font-size: 1.1rem;
+}
+.juniper-loading-ring {
+    width: 48px; height: 48px; border-radius: 50%;
+    border: 4px solid rgba(128, 128, 128, 0.25); border-top-color: #ff4b4b;
+    animation: juniper-spin 0.8s linear infinite;
+}
+@keyframes juniper-spin { to { transform: rotate(360deg); } }
+</style>
+<div class="juniper-loading"><div class="juniper-loading-ring"></div><div>Loading the dashboard...</div></div>
+"""
+
 loading_slot = st.empty()
-loading_spinner = None
-if just_logged_in:
+if not st.session_state.get("dashboard_loaded"):
     with loading_slot.container():
-        loading_spinner = st.spinner("Loading the dashboard...")
-        loading_spinner.__enter__()
+        st.html(LOADING_OVERLAY)
 
 # ---------------------------------------------------------------- helpers
 
@@ -196,6 +219,7 @@ with st.sidebar:
     if st.button("Log out"):
         st.session_state.authed = False
         st.session_state.logged_out = True
+        st.session_state.dashboard_loaded = False
         st.rerun()
 
     st.divider()
@@ -309,13 +333,6 @@ with tab_assistant:
         request = typed or clicked
         if request:
             ask_assistant(request)
-
-# The Admin assistant tab is what shows first, so drop the login spinner as soon as it has rendered
-# instead of waiting for the other tabs' queries.
-if loading_spinner is not None:
-    loading_spinner.__exit__(None, None, None)
-    loading_spinner = None
-loading_slot.empty()
 
 # ---------------------------------------------------------------- text simulator
 
@@ -669,3 +686,8 @@ with tab_audit:
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     else:
         st.caption("Nothing logged yet.")
+
+# ---------------------------------------------------------------- end of run
+
+loading_slot.empty()
+st.session_state.dashboard_loaded = True
