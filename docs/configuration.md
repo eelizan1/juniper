@@ -24,6 +24,12 @@ Environment variables (see `.env.example`):
 | `DATABASE_URL` | SQLite by default; any SQLAlchemy URL, for example Postgres |
 | `JUNIPER_MODEL`, `JUNIPER_EFFORT` | Model and effort for both agents (default `claude-sonnet-5-5`, `medium`) |
 | `JUNIPER_NOW` | Optional start time for the demo clock |
+| `ENABLE_SMS_TWILIO` | `true` sends real texts through Twilio; `false` (default) keeps the simulator |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | Twilio credentials and number, needed only with `ENABLE_SMS_TWILIO=true` |
+| `PUBLIC_BASE_URL` | Public URL of `juniper serve`, used to check Twilio webhook signatures |
+
+Setting up real SMS (Twilio account, number, A2P 10DLC registration, ngrok and hosting) is
+covered in [twilio.md](twilio.md).
 
 Both agents run on the Claude Messages API with server-side refusal fallback turned on, so a
 declined request is retried on a fallback model.

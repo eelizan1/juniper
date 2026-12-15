@@ -7,8 +7,9 @@ orders. The baker texts the same number from her own phone to check orders, upda
 record payments, enter walk-up sales and message customers. Claude agents handle the
 conversations, and plain Python code decides every price, total, pickup window, cutoff and status.
 
-> Status: working MVP demo. Text messages and email are simulated (a chat simulator and an
-> on-screen outbox), and the data lives in SQLite. Interfaces for Twilio, a transactional email
+> Status: working MVP demo. By default text messages and email are simulated (a chat simulator and
+> an on-screen outbox), and the data lives in SQLite. Real SMS through Twilio can be turned on with
+> `ENABLE_SMS_TWILIO=true` (see [docs/twilio.md](docs/twilio.md)). Interfaces for a transactional email
 > service and Postgres are already in place.
 
 ## Features
@@ -103,6 +104,7 @@ src/juniper/         The Python package
   services/          Business logic: rules, orders, confirmations, conversations, routing, messaging
   utils/             Clock, formatting and phone helpers
   ui/                Streamlit demo UI
+  web/               Twilio SMS webhook (FastAPI)
 tests/               Mirrors src/juniper
 config.yaml          Business configuration
 pyproject.toml       Dependencies, build, pytest and ruff settings
@@ -119,8 +121,8 @@ The tests make no API calls. The agent loop is tested with a scripted model.
 
 ## Roadmap
 
-- Real SMS through Twilio on a dedicated number (A2P 10DLC registration), behind a FastAPI webhook
-  that calls `router.handle_inbound`.
+- Go live on real SMS: buy a Twilio number and finish A2P 10DLC registration (the code is in place,
+  see [docs/twilio.md](docs/twilio.md)).
 - Confirmation emails through a transactional email service such as Resend or Postmark.
 - Postgres (for example Supabase) with Alembic migrations.
 - A full baker web app with real authentication, payments and revenue history.

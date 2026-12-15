@@ -3,8 +3,8 @@
 ```
  Customer phone ─┐
                  ├─> Juniper number ─> router ─┬─> customer agent ─┐
- Baker's phone ──┘   (simulator now,           └─> baker agent ────┤
-                      Twilio later)                                 v
+ Baker's phone ──┘   (simulator or           └─> baker agent ────┤
+                      Twilio webhook)                               v
                                         business rules (prices, cutoffs, statuses)
                                                      │
                        config.yaml ──────────────────┤
@@ -64,7 +64,8 @@ keep the item name and price they were placed with, so history stays correct whe
 | Orders and customers: rules, audit log, notifications | `juniper.services.orders` |
 | Propose-then-confirm guard for agent changes | `juniper.services.actions` |
 | Conversations and message storage | `juniper.services.conversations` |
-| SMS and email transport interfaces | `juniper.services.messaging` |
+| SMS and email transports (simulator, Twilio) | `juniper.services.messaging` |
+| Twilio inbound SMS webhook (`juniper serve`) | `juniper.web.app` |
 | Claude tool-use loop and history | `juniper.agents.base` |
 | Customer and baker agents and their tools | `juniper.agents.customer`, `juniper.agents.baker` |
 | Database schema and sessions | `juniper.models.orm`, `juniper.models.database` |

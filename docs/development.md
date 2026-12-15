@@ -7,7 +7,7 @@ scripts/dev_setup.sh
 source .venv/bin/activate
 ```
 
-Or by hand: create a virtual environment, run `pip install -e ".[demo,dev]"`, and copy `.env.example`
+Or by hand: create a virtual environment, run `pip install -e ".[demo,dev,twilio]"`, and copy `.env.example`
 to `.env`.
 
 ## Command line
@@ -21,6 +21,7 @@ The package installs a `juniper` command (defined in `src/juniper/main.py`):
 | `juniper seed` | Load sample customers and orders |
 | `juniper reset-db [--yes]` | Delete all data and recreate the tables |
 | `juniper chat PHONE` | Text Juniper from the terminal as PHONE (the baker's number or a customer's) |
+| `juniper serve [--host 0.0.0.0] [--port 8000]` | Start the web server with the Twilio SMS webhook (see [twilio.md](twilio.md)) |
 
 Add `-v` before the command to log tool calls, for example `juniper -v chat +15551234567`.
 `python -m juniper.main` works too.
@@ -41,7 +42,8 @@ src/juniper/
   services/                Business logic: rules, orders, actions, conversations, router, messaging, seed
   utils/                   Clock, formatting and phone helpers
   ui/                      Streamlit demo UI
-tests/                     Mirrors src/juniper: agents/, models/, services/, utils/, test_main.py
+  web/                     FastAPI app with the Twilio inbound SMS webhook
+tests/                     Mirrors src/juniper: agents/, models/, services/, utils/, web/, test_main.py
 config.yaml                Menu, prices, pickup schedule, cutoff, payment methods, message templates
 ```
 

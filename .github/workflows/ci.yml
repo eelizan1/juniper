@@ -18,7 +18,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install
-        run: pip install -e ".[demo,dev]"
+        run: pip install -e ".[demo,dev,twilio]"
       - name: Lint
         run: |
           ruff check src tests

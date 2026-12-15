@@ -76,6 +76,18 @@ class Secrets:
     database_url: str
     model: str
     effort: str
+    # Real SMS through Twilio. Off by default: texts stay in the simulator.
+    twilio_sms_enabled: bool = False
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_phone_number: str = ""
+    # Public URL the webhook is reached at (for example an ngrok or Render URL), used to check
+    # Twilio's request signature when the app runs behind a proxy. Blank means the request URL.
+    public_base_url: str = ""
+
+
+TRUE_VALUES = ("true", "1", "yes", "on")
+FALSE_VALUES = ("false", "0", "no", "off")
 
 
 def _parse_time(value: str) -> time:
@@ -135,13 +147,31 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(name, "").strip() or default
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    """A true/false environment variable (true, false, 1, 0, yes, no, on, off; any case). Blank means default."""
+    value = _env(name, "").lower()
+    if not value:
+        return default
+    if value in TRUE_VALUES:
+        return True
+    if value in FALSE_VALUES:
+        return False
+    raise ValueError(f"{name} must be true or false, not {value!r}")
+
+
 def load_secrets() -> Secrets:
+    twilio_number = _env("TWILIO_PHONE_NUMBER", "")
     return Secrets(
         baker_phone=normalize_phone(_env("JUNIPER_BAKER_PHONE", "+15550000001")),
         app_password=_env("JUNIPER_APP_PASSWORD", "juniper"),
         database_url=_env("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
         model=_env("JUNIPER_MODEL", "claude-sonnet-5-5"),
         effort=_env("JUNIPER_EFFORT", "medium"),
+        twilio_sms_enabled=_env_flag("ENABLE_SMS_TWILIO"),
+        twilio_account_sid=_env("TWILIO_ACCOUNT_SID", ""),
+        twilio_auth_token=_env("TWILIO_AUTH_TOKEN", ""),
+        twilio_phone_number=normalize_phone(twilio_number) if twilio_number else "",
+        public_base_url=_env("PUBLIC_BASE_URL", "").rstrip("/"),
     )
 
 

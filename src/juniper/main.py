@@ -5,6 +5,7 @@ juniper init-db    Create the database tables
 juniper seed       Load sample customers and orders
 juniper reset-db   Delete all data and recreate the tables
 juniper chat PHONE Text Juniper from the terminal as PHONE (the baker's number or a customer's)
+juniper serve      Start the web server with the Twilio SMS webhook
 """
 
 from __future__ import annotations
@@ -67,6 +68,23 @@ def _chat(args: argparse.Namespace) -> int:
             print(f"Juniper: {reply}")
 
 
+def _serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from juniper.config import get_secrets
+    from juniper.models.database import configure
+    from juniper.services import messaging
+    from juniper.web.app import WEBHOOK_PATH, create_app
+
+    secrets = get_secrets()
+    configure()
+    messaging.sms()  # fail now, not on the first text, if the Twilio settings are incomplete
+    sms_mode = "Twilio" if secrets.twilio_sms_enabled else "simulator (ENABLE_SMS_TWILIO is off)"
+    print(f"SMS: {sms_mode}. Webhook: POST {secrets.public_base_url or ''}{WEBHOOK_PATH}")
+    uvicorn.run(create_app(secrets), host=args.host, port=args.port)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="juniper", description="Juniper sourdough ordering assistant")
     parser.add_argument("-v", "--verbose", action="store_true", help="Log tool calls and messages")
@@ -86,6 +104,11 @@ def build_parser() -> argparse.ArgumentParser:
     chat = sub.add_parser("chat", help="Text Juniper from the terminal")
     chat.add_argument("phone", help="Sender phone number")
     chat.set_defaults(func=_chat)
+
+    serve = sub.add_parser("serve", help="Start the web server with the Twilio SMS webhook")
+    serve.add_argument("--host", default="0.0.0.0")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.set_defaults(func=_serve)
     return parser
 
 
