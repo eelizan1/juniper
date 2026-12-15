@@ -2,6 +2,8 @@
 
 The sender's phone number decides the role: the baker's registered number goes to the
 baker agent, every other number is a customer (new numbers become new customers).
+handle_admin is the baker's Admin assistant chat in the demo UI: the same baker agent with its own
+conversation, whose replies are stored but never texted.
 """
 
 from __future__ import annotations
@@ -11,13 +13,14 @@ import logging
 from juniper.agents import baker as baker_agent
 from juniper.agents import customer as customer_agent
 from juniper.agents.base import AgentUnavailable
-from juniper.models import ConversationRole
+from juniper.models import ConversationRole, Direction
 from juniper.models.database import session_scope
 from juniper.services import conversations, orders
 from juniper.utils.phone import normalize_phone
 
 log = logging.getLogger("juniper.router")
 
+BAKER_FALLBACK = "Sorry, something went wrong on my side ({error}). Nothing was changed by that last request."
 CUSTOMER_FALLBACK = "Thanks for your message! I've passed it to the baker and she'll text you back soon."
 
 
@@ -57,7 +60,7 @@ def handle_inbound(phone: str, body: str) -> str | None:
 
     with session_scope() as session:
         if role == ConversationRole.baker:
-            reply = f"Sorry, something went wrong on my side ({error}). Nothing was changed by that last request."
+            reply = BAKER_FALLBACK.format(error=error)
         else:
             reply = CUSTOMER_FALLBACK
             orders.set_handoff(session, phone, True, actor="system", reason=str(error))
@@ -66,4 +69,40 @@ def handle_inbound(phone: str, body: str) -> str | None:
                 session, f"Handoff: Juniper could not answer {customer.name or phone} ({phone}). Their message: {body}"
             )
         conversations.send_text(session, phone, reply, author="system")
+        return reply
+
+
+def handle_admin(body: str) -> str | None:
+    """Store a message from the Admin assistant tab, run the baker agent on that chat and store its reply.
+
+    Same agent, tools and confirm rule as the baker's texts, but its own history and pending change,
+    and nothing is sent by SMS. Alerts for the baker still go to her phone thread.
+    """
+    body = (body or "").strip()
+    if not body:
+        return None
+
+    with session_scope() as session:
+        conv = conversations.get_or_create_admin_conversation(session)
+        conversations.add_message(session, conv, Direction.inbound, body)
+
+    error: Exception | None = None
+    try:
+        with session_scope() as session:
+            conv = conversations.get_or_create_admin_conversation(session)
+            result = baker_agent.respond(session, conv)
+            if result.text:
+                msg = conversations.add_message(session, conv, Direction.outbound, result.text, author="agent")
+                msg.tools_used = result.tools_used or None
+            return result.text or None
+    except AgentUnavailable as exc:
+        error = exc
+    except Exception as exc:  # a bug or database problem: still answer in the chat
+        log.exception("Admin assistant turn failed")
+        error = exc
+
+    with session_scope() as session:
+        conv = conversations.get_or_create_admin_conversation(session)
+        reply = BAKER_FALLBACK.format(error=error)
+        conversations.add_message(session, conv, Direction.outbound, reply, author="system")
         return reply
