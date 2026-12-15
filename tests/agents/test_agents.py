@@ -93,3 +93,91 @@ def test_agent_failure_hands_off_to_baker(fresh_db, monkeypatch):
 
     # While handed off, texts go to the baker and Juniper stays quiet.
     assert router.handle_inbound(PHONE, "are you there") is None
+
+
+class RecordingSms:
+    def __init__(self):
+        self.sent = []
+
+    def deliver(self, to_phone, body):
+        self.sent.append((to_phone, body))
+
+
+def messages_of(session, phone):
+    from juniper.models import Message
+
+    conv = session.scalar(select(Conversation).where(Conversation.phone == phone))
+    if conv is None:
+        return []
+    return [
+        (m.direction.value, m.body) for m in session.scalars(select(Message).where(Message.conversation_id == conv.id))
+    ]
+
+
+def test_admin_assistant_has_its_own_chat_and_sends_no_sms(fresh_db, monkeypatch):
+    from juniper.services import conversations, messaging
+
+    sms = RecordingSms()
+    messaging.set_transports(sms=sms)
+    use(monkeypatch, [[tool("list_orders")], [text("No pickups today.")]])
+
+    reply = router.handle_admin("What pickups do I have today?")
+
+    assert reply == "No pickups today."
+    assert sms.sent == []
+    with db.session_scope() as s:
+        admin = conversations.get_admin_conversation(s)
+        assert admin is not None and admin.role.value == "baker"
+        assert messages_of(s, conversations.ADMIN_KEY) == [
+            ("inbound", "What pickups do I have today?"),
+            ("outbound", "No pickups today."),
+        ]
+        assert messages_of(s, get_secrets().baker_phone) == []
+
+
+def test_admin_assistant_failure_is_answered_in_the_chat_only(fresh_db, monkeypatch):
+    from juniper.services import conversations, messaging
+
+    sms = RecordingSms()
+    messaging.set_transports(sms=sms)
+
+    def boom(*a, **k):
+        raise base.AgentUnavailable("no key")
+
+    monkeypatch.setattr("juniper.agents.baker.run_agent", boom)
+    reply = router.handle_admin("hello?")
+
+    assert reply == router.BAKER_FALLBACK.format(error="no key")
+    assert sms.sent == []
+    with db.session_scope() as s:
+        assert messages_of(s, conversations.ADMIN_KEY)[-1] == ("outbound", reply)
+        assert messages_of(s, get_secrets().baker_phone) == []
+
+
+def test_admin_pending_change_is_confirmed_in_the_admin_chat_only(fresh_db, monkeypatch):
+    from juniper.services import conversations, messaging
+
+    sms = RecordingSms()
+    messaging.set_transports(sms=sms)
+    baker_phone = get_secrets().baker_phone
+
+    use(
+        monkeypatch,
+        [[tool("propose_customer_message", body="Your bread is ready", phone=PHONE)], [text("Send it?")]],
+    )
+    router.handle_admin("Text +15557770001 that the bread is ready")
+
+    # A yes texted from her phone is a different chat: there is nothing pending there.
+    fake = use(monkeypatch, [[tool("confirm_pending_action")], [text("Nothing to confirm.")]])
+    router.handle_inbound(baker_phone, "yes")
+    refused = [r for r in fake.tool_results if r.get("is_error")]
+    assert refused and "nothing waiting" in refused[0]["content"]
+    assert all(to != PHONE for to, _ in sms.sent)
+
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("Sent.")]])
+    assert router.handle_admin("yes") == "Sent."
+    assert (PHONE, "Your bread is ready") in sms.sent
+    with db.session_scope() as s:
+        assert conversations.get_admin_conversation(s).pending_action is None
+        assert ("outbound", "Your bread is ready") in messages_of(s, PHONE)
+        assert all(to != conversations.ADMIN_KEY for to, _ in sms.sent)

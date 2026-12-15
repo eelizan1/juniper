@@ -74,9 +74,10 @@ As a new customer:
 5. Text "change my order to 3 loaves" or "cancel my order".
 6. Ask for something out of scope, such as a wedding cake. Juniper hands the chat to the baker.
 
-As the baker, open the Baker assistant tab (or pick "Baker" in the Text simulator). It is the
-baker's own chat with Juniper, with shortcut buttons, Confirm and Discard buttons for a pending
-change, and a few numbers at a glance. Try:
+As the baker, open the Admin assistant tab (or pick "Baker" in the Text simulator to text Juniper as
+her phone). The Admin assistant is the same baker agent in its own chat, kept apart from her texts and
+never sent by SMS, with shortcut buttons, Confirm and Discard buttons for a pending change, and a few
+numbers at a glance. Try:
 - "What's on for this week?" or "How many loaves do I need for Wednesday?"
 - "Mark J-XXXXXX in progress" or "Maya paid cash"
 - "Add a walk-up sale: 2 white loaves, paid cash, already handed over"
