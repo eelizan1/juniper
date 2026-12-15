@@ -8,6 +8,7 @@ from juniper.models.orm import (  # noqa: F401
     Customer,
     Direction,
     EmailOutbox,
+    InboundSms,
     Message,
     Order,
     OrderItem,

@@ -188,6 +188,16 @@ class Message(Base):
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
 
+class InboundSms(Base):
+    """Provider message ids already accepted, so a retried webhook is not answered twice."""
+
+    __tablename__ = "inbound_sms"
+
+    message_sid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    from_phone: Mapped[str] = mapped_column(String(32))
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
 

@@ -5,7 +5,7 @@ import pytest
 
 from juniper.config import get_settings
 from juniper.models import database as db
-from juniper.services import orders
+from juniper.services import messaging, orders
 from juniper.utils import clock
 
 TZ = ZoneInfo("America/New_York")
@@ -26,6 +26,13 @@ def session(tmp_path):
     db.configure(f"sqlite:///{tmp_path / 'test.db'}")
     with db.session_scope() as s:
         yield s
+
+
+@pytest.fixture(autouse=True)
+def simulated_sms():
+    """Never send a real text from a test, whatever SMS_PROVIDER a local .env sets."""
+    messaging.set_transports(sms=messaging.SimulatorSmsTransport())
+    yield
 
 
 @pytest.fixture(autouse=True)

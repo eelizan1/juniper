@@ -6,6 +6,7 @@ def test_cli_commands_parse():
     assert parser.parse_args(["demo"]).port == 8501
     assert parser.parse_args(["chat", "+15551234567"]).phone == "+15551234567"
     assert parser.parse_args(["reset-db", "--yes"]).yes is True
+    assert parser.parse_args(["serve"]).port == 8000
 
 
 def test_init_and_seed(tmp_path, monkeypatch):

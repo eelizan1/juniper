@@ -76,6 +76,17 @@ class Secrets:
     database_url: str
     model: str
     effort: str
+    # SMS delivery: "stub" (default, nothing leaves the machine) or "twilio".
+    sms_provider: str = "stub"
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_phone_number: str = ""
+    # Public URL the webhook is reached at (for example an ngrok or Render URL), used to check
+    # Twilio's request signature when the app runs behind a proxy. Blank means the request URL.
+    public_base_url: str = ""
+
+
+SMS_PROVIDERS = ("stub", "twilio")
 
 
 def _parse_time(value: str) -> time:
@@ -136,12 +147,21 @@ def _env(name: str, default: str) -> str:
 
 
 def load_secrets() -> Secrets:
+    sms_provider = _env("SMS_PROVIDER", "stub").lower()
+    if sms_provider not in SMS_PROVIDERS:
+        raise ValueError(f"SMS_PROVIDER must be one of {', '.join(SMS_PROVIDERS)}, not {sms_provider!r}")
+    twilio_number = _env("TWILIO_PHONE_NUMBER", "")
     return Secrets(
         baker_phone=normalize_phone(_env("JUNIPER_BAKER_PHONE", "+15550000001")),
         app_password=_env("JUNIPER_APP_PASSWORD", "juniper"),
         database_url=_env("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
         model=_env("JUNIPER_MODEL", "claude-sonnet-5-5"),
         effort=_env("JUNIPER_EFFORT", "medium"),
+        sms_provider=sms_provider,
+        twilio_account_sid=_env("TWILIO_ACCOUNT_SID", ""),
+        twilio_auth_token=_env("TWILIO_AUTH_TOKEN", ""),
+        twilio_phone_number=normalize_phone(twilio_number) if twilio_number else "",
+        public_base_url=_env("PUBLIC_BASE_URL", "").rstrip("/"),
     )
 
 
