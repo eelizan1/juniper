@@ -45,18 +45,35 @@ if password_problem:
     st.error(f"{password_problem} Set it in the app's secrets, then reboot the app.")
     st.stop()
 
+# Right after login the first dashboard run queries the database for every tab, which can take a few
+# seconds on a remote database. Streamlit keeps the previous run's elements on the page, faded, until a
+# run replaces them, so a rerun after login left the login screen showing during that wait. Instead the
+# dashboard is drawn in the same run as the accepted password: the login screen is cleared at once and a
+# spinner stands in until the run finishes.
+just_logged_in = False
 if not st.session_state.get("authed"):
-    st.title(settings.business_name)
-    st.caption("Juniper demo. Enter the shared password to continue.")
-    with st.form("login"):
-        password = st.text_input("Password", type="password")
-        if st.form_submit_button("Enter"):
-            if hmac.compare_digest(password.encode(), secrets.app_password.encode()):
-                st.session_state.authed = True
-                st.rerun()
-            else:
-                st.error("Wrong password.")
-    st.stop()
+    login_slot = st.empty()
+    with login_slot.container():
+        st.title(settings.business_name)
+        st.caption("Juniper demo. Enter the shared password to continue.")
+        with st.form("login"):
+            password = st.text_input("Password", type="password")
+            if st.form_submit_button("Enter"):
+                if hmac.compare_digest(password.encode(), secrets.app_password.encode()):
+                    st.session_state.authed = True
+                    just_logged_in = True
+                else:
+                    st.error("Wrong password.")
+    if not just_logged_in:
+        st.stop()
+    login_slot.empty()
+
+loading_slot = st.empty()
+loading_spinner = None
+if just_logged_in:
+    with loading_slot.container():
+        loading_spinner = st.spinner("Loading the dashboard...")
+        loading_spinner.__enter__()
 
 # ---------------------------------------------------------------- helpers
 
@@ -487,3 +504,9 @@ with tab_audit:
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     else:
         st.caption("Nothing logged yet.")
+
+# ---------------------------------------------------------------- end of run
+
+if loading_spinner is not None:
+    loading_spinner.__exit__(None, None, None)
+loading_slot.empty()
