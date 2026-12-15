@@ -93,7 +93,7 @@ variables (see `.env.example`). Details are in [docs/configuration.md](docs/conf
 ## Project layout
 
 ```
-.github/workflows/   CI: lint and tests on every push and pull request
+.github/workflows/   CI: lint and tests on every push and pull request; promotes main to the deploy branch
 docs/                Architecture, configuration and development notes
 scripts/             Setup and demo helper scripts
 src/juniper/         The Python package
@@ -108,6 +108,8 @@ src/juniper/         The Python package
 tests/               Mirrors src/juniper
 config.yaml          Business configuration
 pyproject.toml       Dependencies, build, pytest and ruff settings
+requirements.txt     Install line for Streamlit Community Cloud
+render.yaml          Render Blueprint for the Twilio webhook service
 ```
 
 ## Tests
@@ -117,7 +119,13 @@ pytest
 ruff check src tests
 ```
 
-The tests make no API calls. The agent loop is tested with a scripted model.
+The tests make no API calls. The agent loop is tested with a scripted model. Set `TEST_DATABASE_URL` to
+run them against Postgres.
+
+## Hosting
+
+The demo runs on Streamlit Community Cloud with a Supabase Postgres database; the Twilio webhook runs on
+Render once real texting is on. Steps and the list of secrets are in [docs/deployment.md](docs/deployment.md).
 
 ## Roadmap
 

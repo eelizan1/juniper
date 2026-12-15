@@ -85,6 +85,24 @@ class Secrets:
     # Twilio's request signature when the app runs behind a proxy. Blank means the request URL.
     public_base_url: str = ""
 
+    @property
+    def hosted(self) -> bool:
+        """True when the app runs on a shared database (Postgres), as a hosted demo does, not a local SQLite file."""
+        return not self.database_url.startswith("sqlite")
+
+    def app_password_problem(self) -> str | None:
+        """Why the demo password is not safe to put on the internet, or None. Only checked when hosted."""
+        if not self.hosted:
+            return None
+        if self.app_password == DEFAULT_APP_PASSWORD:
+            return "JUNIPER_APP_PASSWORD is not set, so the demo would use the default password."
+        if len(self.app_password) < MIN_HOSTED_PASSWORD_LENGTH:
+            return f"JUNIPER_APP_PASSWORD must be at least {MIN_HOSTED_PASSWORD_LENGTH} characters on a hosted demo."
+        return None
+
+
+DEFAULT_APP_PASSWORD = "juniper"
+MIN_HOSTED_PASSWORD_LENGTH = 10
 
 TRUE_VALUES = ("true", "1", "yes", "on")
 FALSE_VALUES = ("false", "0", "no", "off")
@@ -163,7 +181,7 @@ def load_secrets() -> Secrets:
     twilio_number = _env("TWILIO_PHONE_NUMBER", "")
     return Secrets(
         baker_phone=normalize_phone(_env("JUNIPER_BAKER_PHONE", "+15550000001")),
-        app_password=_env("JUNIPER_APP_PASSWORD", "juniper"),
+        app_password=_env("JUNIPER_APP_PASSWORD", DEFAULT_APP_PASSWORD),
         database_url=_env("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
         model=_env("JUNIPER_MODEL", "claude-sonnet-5-5"),
         effort=_env("JUNIPER_EFFORT", "medium"),

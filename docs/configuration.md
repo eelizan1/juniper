@@ -20,8 +20,8 @@ Environment variables (see `.env.example`):
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Claude API key |
 | `JUNIPER_BAKER_PHONE` | The baker's personal number; texts from it go to the baker agent |
-| `JUNIPER_APP_PASSWORD` | Shared password for the demo UI (not real authentication) |
-| `DATABASE_URL` | SQLite by default; any SQLAlchemy URL, for example Postgres |
+| `JUNIPER_APP_PASSWORD` | Shared password for the demo UI (not real authentication). Required, 10 characters or more, on a hosted Postgres database |
+| `DATABASE_URL` | SQLite by default; any SQLAlchemy URL, for example Postgres. `postgres://` and `postgresql://` URLs use psycopg 3 |
 | `JUNIPER_MODEL`, `JUNIPER_EFFORT` | Model and effort for both agents (default `claude-sonnet-5-5`, `medium`) |
 | `JUNIPER_NOW` | Optional start time for the demo clock |
 | `ENABLE_SMS_TWILIO` | `true` sends real texts through Twilio; `false` (default) keeps the simulator |

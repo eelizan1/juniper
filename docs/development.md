@@ -31,7 +31,7 @@ Add `-v` before the command to log tool calls, for example `juniper -v chat +155
 ## Project layout
 
 ```
-.github/workflows/ci.yml   Lint and tests on every push and pull request
+.github/workflows/ci.yml   Lint, tests (SQLite and Postgres), and promotion of main to the deploy branch
 docs/                      Architecture, configuration and development notes
 scripts/                   Setup and demo helper scripts
 src/juniper/

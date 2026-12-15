@@ -1,0 +1,34 @@
+# Render Blueprint for the Juniper web service: the Twilio SMS webhook (`juniper serve`).
+# The demo UI runs on Streamlit Community Cloud and does not need this service. Deploy it when
+# real texting through Twilio is turned on. See docs/deployment.md.
+services:
+  - type: web
+    name: juniper-sms
+    runtime: python
+    plan: free  # sleeps after 15 idle minutes; use starter to stay awake for Twilio webhooks
+    branch: deploy  # CI moves this branch to main only after the tests pass
+    autoDeployTrigger: commit
+    buildCommand: pip install -e ".[postgres,twilio]"
+    startCommand: juniper serve --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: ENABLE_SMS_TWILIO
+        value: "false"
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: JUNIPER_BAKER_PHONE
+        sync: false
+      - key: JUNIPER_APP_PASSWORD
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
