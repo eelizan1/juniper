@@ -134,6 +134,10 @@ opt-out keywords (STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPTOUT)
 on it, and for opt-outs it texts the baker so she knows. A customer who texts only "cancel" has
 opted out; to cancel an order they need a longer message such as "cancel my order".
 
+The first reply Juniper sends to a new customer number ends with the disclosure promised in the A2P
+campaign ("Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."),
+set as `business.sms_opt_in_notice` in `config.yaml`; later replies leave it out.
+
 YES is also one of Twilio's default opt-in keywords, and customers reply "yes" to confirm orders.
 Juniper passes "yes" to the agent as usual. If Twilio's own opt-in confirmation reply turns out
 to be confusing, turn on Advanced Opt-Out in the Messaging Service and remove YES from the

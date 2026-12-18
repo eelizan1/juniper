@@ -82,6 +82,14 @@ def inbound_count(session: Session, conv: Conversation) -> int:
     )
 
 
+def outbound_count(session: Session, conv: Conversation) -> int:
+    return session.scalar(
+        select(func.count())
+        .select_from(Message)
+        .where(Message.conversation_id == conv.id, Message.direction == Direction.outbound)
+    )
+
+
 def recent_messages(session: Session, conv: Conversation, limit: int = 40) -> list[Message]:
     rows = session.scalars(
         select(Message).where(Message.conversation_id == conv.id).order_by(Message.sent_at.desc()).limit(limit)

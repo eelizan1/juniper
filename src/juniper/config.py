@@ -38,6 +38,9 @@ class MenuItem:
     variants: tuple[str, ...] = ()
 
 
+DEFAULT_SMS_OPT_IN_NOTICE = "Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."
+
+
 @dataclass(frozen=True)
 class PickupWindow:
     key: str
@@ -64,6 +67,7 @@ class Settings:
     allow_customizations: bool
     confirmation_channels: tuple[str, ...] = field(default=("text", "email"))
     templates: dict[str, str] = field(default_factory=dict)
+    sms_opt_in_notice: str = DEFAULT_SMS_OPT_IN_NOTICE
 
     def active_menu(self) -> list[MenuItem]:
         return [m for m in self.menu.values() if m.active]
@@ -157,6 +161,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         allow_customizations=bool(orders.get("allow_customizations", True)),
         confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
+        sms_opt_in_notice=str(business.get("sms_opt_in_notice") or DEFAULT_SMS_OPT_IN_NOTICE).strip(),
     )
 
 

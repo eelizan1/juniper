@@ -84,7 +84,7 @@ def test_agent_failure_hands_off_to_baker(fresh_db, monkeypatch):
     monkeypatch.setattr(base, "run_agent", lambda *a, **k: boom())
     monkeypatch.setattr("juniper.agents.customer.run_agent", lambda *a, **k: boom())
     reply = router.handle_inbound(PHONE, "hello?")
-    assert reply == router.CUSTOMER_FALLBACK
+    assert reply == router.with_opt_in_notice(router.CUSTOMER_FALLBACK)
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == PHONE))
         assert conv.handoff is True
@@ -181,3 +181,44 @@ def test_admin_pending_change_is_confirmed_in_the_admin_chat_only(fresh_db, monk
         assert conversations.get_admin_conversation(s).pending_action is None
         assert ("outbound", "Your bread is ready") in messages_of(s, PHONE)
         assert all(to != conversations.ADMIN_KEY for to, _ in sms.sent)
+
+
+NOTICE = "Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."
+
+
+def test_first_customer_reply_ends_with_opt_in_notice_and_later_ones_do_not(fresh_db, monkeypatch):
+    from juniper.services import messaging
+
+    sms = RecordingSms()
+    messaging.set_transports(sms=sms)
+    use(monkeypatch, [[text("Hi! What's your name and email?")], [text("Thanks Ana!")]])
+
+    first = router.handle_inbound(PHONE, "hello")
+    assert first == f"Hi! What's your name and email?\n\n{NOTICE}"
+    second = router.handle_inbound(PHONE, "Ana Lee, ana@example.com")
+    assert second == "Thanks Ana!"
+    assert sms.sent == [(PHONE, first), (PHONE, second)]
+    with db.session_scope() as s:
+        assert [b for d, b in messages_of(s, PHONE) if d == "outbound"] == [first, second]
+
+
+def test_baker_replies_never_get_opt_in_notice(fresh_db, monkeypatch):
+    use(monkeypatch, [[text("Morning!")], [text("Still here.")]])
+    baker_phone = get_secrets().baker_phone
+    assert router.handle_inbound(baker_phone, "hi") == "Morning!"
+    assert router.handle_inbound(baker_phone, "hi again") == "Still here."
+
+
+def test_fallback_first_reply_gets_opt_in_notice(fresh_db, monkeypatch):
+    from juniper.services import messaging
+
+    sms = RecordingSms()
+    messaging.set_transports(sms=sms)
+
+    def boom(*a, **k):
+        raise base.AgentUnavailable("no key")
+
+    monkeypatch.setattr("juniper.agents.customer.run_agent", boom)
+    reply = router.handle_inbound(PHONE, "hello?")
+    assert reply == f"{router.CUSTOMER_FALLBACK}\n\n{NOTICE}"
+    assert (PHONE, reply) in sms.sent

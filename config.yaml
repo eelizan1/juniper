@@ -8,6 +8,9 @@ business:
   greeting: >-
     Hi, this is Juniper Sourdough! We bake small-batch sourdough for pickup.
     Before we get started, could you tell me your full name and email address?
+  # Added in code to the end of the first reply to every new customer number, as promised in the
+  # Twilio A2P campaign registration. Keep this wording unless the campaign is updated too.
+  sms_opt_in_notice: "Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."
   pickup_location_note: >-
     Pickup is at the front porch. Text this number when you arrive.
   payment_instructions: >-

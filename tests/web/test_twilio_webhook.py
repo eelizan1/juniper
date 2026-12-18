@@ -80,7 +80,8 @@ def test_valid_signature_is_accepted_with_empty_twiml(client, agents, sms):
     assert response.headers["content-type"].startswith("application/xml")
     assert "<Response/>" in response.text
     assert agents == [("customer", CUSTOMER)]
-    assert sms.sent == [(CUSTOMER, "customer reply")]
+    # The first reply to a new customer carries the SMS opt-in notice.
+    assert sms.sent == [(CUSTOMER, router.with_opt_in_notice("customer reply"))]
 
 
 def test_bad_signature_is_rejected(client, agents, sms):
