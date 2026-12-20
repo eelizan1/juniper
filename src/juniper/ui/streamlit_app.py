@@ -732,8 +732,16 @@ with tab_availability:
 
 # ---------------------------------------------------------------- conversations
 
-with tab_convos:
+# How often the Conversations panel checks the database for new texts. Only that panel reruns, not the page.
+CONVERSATIONS_REFRESH_SECONDS = 5
+
+
+@st.fragment(run_every=CONVERSATIONS_REFRESH_SECONDS)
+def render_conversations() -> None:
     st.subheader("Conversations")
+    st.caption(
+        f"New texts show up on their own. This panel checks for them every {CONVERSATIONS_REFRESH_SECONDS} seconds."
+    )
     with session_scope() as s:
         last = (
             select(Message.conversation_id, func.max(Message.sent_at).label("last"), func.count().label("n"))
@@ -763,11 +771,14 @@ with tab_convos:
     else:
         left, right = st.columns([1, 2])
         with left:
-            labels = [
-                f"{r['name']} ({r['phone']})" + (" - baker has taken over" if r["handoff"] else "") for r in listing
-            ]
-            idx = st.radio("Conversation", range(len(listing)), format_func=lambda i: labels[i], key="conv_pick")
-        sel = listing[idx]
+            labels = {
+                r["phone"]: f"{r['name']} ({r['phone']})" + (" - baker has taken over" if r["handoff"] else "")
+                for r in listing
+            }
+            # Keyed by phone, not by position, so a new conversation jumping to the top of the list on a
+            # refresh does not move the selection to a different customer.
+            phone = st.radio("Conversation", list(labels), format_func=labels.get, key="conv_pick_phone")
+        sel = next(r for r in listing if r["phone"] == phone)
         with right:
             if sel["role"] == "customer":
                 t1, t2 = st.columns([1, 1])
@@ -790,6 +801,10 @@ with tab_convos:
                         except RuleError as exc:
                             flash("error", str(exc))
                         st.rerun()
+
+
+with tab_convos:
+    render_conversations()
 
 # ---------------------------------------------------------------- emails
 
