@@ -29,7 +29,8 @@ table, and from then on the table is what counts. The baker changes them by aski
 Each change is read back and only saved after she replies yes, the same as order changes. It applies
 to the very next text: the welcome message, the dates customers are offered, date checks and
 change deadlines all read the stored values. Existing orders are never moved; if a change touches a
-day that already has orders, the read-back names them. Every change is written to the audit log.
+day that already has orders, the read-back names them. Every change is written to the audit log. The demo's Availability tab shows the current weekly
+hours, notice period, upcoming closed dates and the next dates open for orders.
 
 They live in the database rather than in `config.yaml` because a hosted app (Render, Streamlit
 Cloud) resets its files to what is in the repository on every redeploy, which would undo the
