@@ -67,12 +67,18 @@ In the Text simulator tab, choose who is texting.
 
 As a new customer:
 1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name and email.
+   Send them, and Juniper replies with the menu, prices and heat options, the nearest open pickup dates
+   with their order-by times, and asks what you would like. These onboarding texts are written by code
+   (`welcome_text` and `ask_details_text` in `agents/customer.py`), so they are the same in the simulator
+   and over real SMS.
 2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates.
 3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the email
    appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
 6. Ask for something out of scope, such as a wedding cake. Juniper hands the chat to the baker.
+7. Ask something unrelated to bread, such as "write me a poem". Juniper sends the fixed
+   `business.off_topic_reply` from config.yaml, which says to reply BAKER to reach the baker.
 
 As the baker, open the Admin assistant tab (or pick "Baker" in the Text simulator to text Juniper as
 her phone). The Admin assistant is the same baker agent in its own chat, kept apart from her texts and

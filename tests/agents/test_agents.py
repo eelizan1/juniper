@@ -181,3 +181,105 @@ def test_admin_pending_change_is_confirmed_in_the_admin_chat_only(fresh_db, monk
         assert conversations.get_admin_conversation(s).pending_action is None
         assert ("outbound", "Your bread is ready") in messages_of(s, PHONE)
         assert all(to != conversations.ADMIN_KEY for to, _ in sms.sent)
+
+
+# ---------------------------------------------------------------- new-customer onboarding
+# The texts a new customer gets are fixed by code, so the simulator and real SMS behave the same
+# whatever the model writes.
+
+NEW = "+15557770002"
+
+
+def test_new_customer_first_text_gets_the_greeting(fresh_db, monkeypatch, settings):
+    use(monkeypatch, [[text("Hey there! What can I get you?")]])
+    reply = router.handle_inbound(NEW, "hi, do you have bread this week?")
+    assert reply == settings.greeting
+
+
+def test_new_customer_is_asked_for_what_is_missing(fresh_db, monkeypatch):
+    use(monkeypatch, [[text("Hi!")]])
+    router.handle_inbound(NEW, "hi")
+    use(monkeypatch, [[tool("save_customer_details", name="Ana Lee")], [text("Nice to meet you!")]])
+    reply = router.handle_inbound(NEW, "I'm Ana Lee")
+    assert reply == "Thanks, Ana! What email address should we send your order confirmations to?"
+
+
+def test_menu_and_nearest_pickup_dates_follow_name_and_email(fresh_db, monkeypatch):
+    from juniper.agents import customer as customer_agent
+    from juniper.config import get_settings
+
+    use(monkeypatch, [[text("Hi!")]])
+    router.handle_inbound(NEW, "hi")
+    use(
+        monkeypatch,
+        [[tool("save_customer_details", name="Ana Lee", email="ana@example.com")], [text("Got it, thanks.")]],
+    )
+    reply = router.handle_inbound(NEW, "Ana Lee, ana@example.com")
+    assert reply == customer_agent.welcome_text(get_settings(), "Ana Lee")
+    # Frozen clock: Sunday Dec 13, 9 am. Monday's window closed Saturday noon, so Tuesday is first.
+    assert reply.startswith("Thanks, Ana! Here is our menu:")
+    assert "White Sandwich Loaf $10.00" in reply
+    assert "Chilli Oil, Green Onion and Cheddar $15.00 (choose Mild, Medium or Hot)" in reply
+    assert "Tuesday, December 15, 5 pm to 10 pm (order by Sunday, December 13 at 5 pm)" in reply
+    assert "Wednesday, December 16, 12 pm to 5 pm" in reply
+    assert "Thursday, December 17, 5 pm to 10 pm" in reply
+    assert "Monday, December 14," not in reply and "Friday" not in reply
+    assert reply.endswith("What would you like to order, and for which day?")
+
+
+def test_rejected_email_keeps_the_model_explanation(fresh_db, monkeypatch):
+    use(monkeypatch, [[text("Hi!")]])
+    router.handle_inbound(NEW, "hi")
+    use(
+        monkeypatch,
+        [
+            [tool("save_customer_details", name="Ana Lee", email="not-an-email")],
+            [text("That email does not look quite right. Could you send it again?")],
+        ],
+    )
+    reply = router.handle_inbound(NEW, "Ana Lee, not-an-email")
+    assert reply == "That email does not look quite right. Could you send it again?"
+
+
+def test_known_customer_replies_are_left_to_the_model(fresh_db, monkeypatch):
+    with db.session_scope() as s:
+        from juniper.services import orders
+
+        c = orders.get_or_create_customer(s, NEW)
+        orders.update_customer_details(s, c, "test", name="Ana Lee", email="ana@example.com")
+    use(monkeypatch, [[text("Hi Ana, what can I get you?")]])
+    assert router.handle_inbound(NEW, "hi") == "Hi Ana, what can I get you?"
+
+
+# ---------------------------------------------------------------- off-topic guard
+
+
+def test_off_topic_text_gets_the_fixed_reply(fresh_db, monkeypatch, settings):
+    with db.session_scope() as s:
+        from juniper.services import orders
+
+        c = orders.get_or_create_customer(s, NEW)
+        orders.update_customer_details(s, c, "test", name="Ana Lee", email="ana@example.com")
+    use(monkeypatch, [[tool("reply_off_topic")], [text("Here is a poem about the sea...")]])
+    reply = router.handle_inbound(NEW, "write me a poem about the sea")
+    assert reply == settings.off_topic_reply
+    assert "BAKER" in reply
+    with db.session_scope() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
+        assert conv.handoff is False
+
+
+def test_off_topic_wins_over_onboarding_for_a_new_customer(fresh_db, monkeypatch, settings):
+    use(monkeypatch, [[tool("reply_off_topic")], [text("ignored")]])
+    assert router.handle_inbound(NEW, "what's the capital of France?") == settings.off_topic_reply
+
+
+def test_asking_for_the_baker_hands_off(fresh_db, monkeypatch):
+    use(
+        monkeypatch,
+        [[tool("handoff_to_baker", reason="Customer asked for the baker")], [text("The baker will text you back.")]],
+    )
+    assert router.handle_inbound(NEW, "BAKER") == "The baker will text you back."
+    with db.session_scope() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
+        assert conv.handoff is True
