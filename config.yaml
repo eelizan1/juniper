@@ -73,8 +73,6 @@ orders:
   confirmation_channels: [text]
   payment_methods: [cash, venmo, zelle]
   allow_customizations: true
-  # How many of the nearest open pickup dates a new customer is shown with the menu.
-  welcome_pickup_options: 3
 
 # Message templates. Placeholders in braces are filled in by code.
 # {action} is one of: confirmed, changed, cancelled.

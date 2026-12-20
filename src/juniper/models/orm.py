@@ -9,7 +9,7 @@ from __future__ import annotations
 import enum
 import secrets
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -23,6 +23,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    Time,
     TypeDecorator,
     Uuid,
 )
@@ -125,6 +126,8 @@ class Order(Base):
     pickup_date: Mapped[date] = mapped_column(Date, index=True)
     # Null only for manual orders on a day outside the pickup schedule (for example a market).
     pickup_window: Mapped[str | None] = mapped_column(String(20))
+    # The time the customer said they would come, inside the window. Null on older orders.
+    pickup_time: Mapped[time | None] = mapped_column(Time)
     notes: Mapped[str | None] = mapped_column(Text)
     status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus), default=OrderStatus.CREATED, index=True)
     payment_status: Mapped[PaymentStatus] = mapped_column(_enum(PaymentStatus), default=PaymentStatus.unpaid)

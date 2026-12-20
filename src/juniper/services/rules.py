@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from juniper.config import MenuItem, PickupWindow, Settings
 from juniper.models import OrderStatus
-from juniper.utils.formatting import format_date, format_datetime
+from juniper.utils.formatting import format_date, format_datetime, format_time
 
 
 class RuleError(ValueError):
@@ -71,6 +71,42 @@ def check_pickup_date(settings: Settings, day: date, now: datetime) -> PickupChe
             cutoff,
         )
     return PickupCheck(True, "ok", window, cutoff)
+
+
+def parse_time(value: str | None) -> time | None:
+    """'15:00' (24-hour HH:MM) to a time. None or blank gives None."""
+    if value is None or not str(value).strip():
+        return None
+    try:
+        return time.fromisoformat(str(value).strip())
+    except ValueError:
+        raise RuleError(f"{value!r} is not a time in 24-hour HH:MM form, for example 15:00.") from None
+
+
+def check_pickup_time(settings: Settings, day: date, at: time) -> None:
+    """A pickup time must fall inside that day's window (start and end included)."""
+    window = window_for_date(settings, day)
+    if window is None:
+        return
+    if not (window.start <= at <= window.end):
+        raise RuleError(
+            f"{format_time(at)} is outside pickup hours on {format_date(day)} ({window.label}). "
+            "Ask for a time inside that window."
+        )
+
+
+def availability_lines(settings: Settings) -> list[str]:
+    """General pickup hours grouped by window, for example 'Monday and Wednesday, 12 pm to 5 pm'."""
+    names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    by_window: dict[str, list[int]] = {}
+    for weekday in sorted(settings.schedule):
+        by_window.setdefault(settings.schedule[weekday], []).append(weekday)
+    lines = []
+    for key, days in by_window.items():
+        day_names = [names[d] for d in days]
+        joined = day_names[0] if len(day_names) == 1 else ", ".join(day_names[:-1]) + " and " + day_names[-1]
+        lines.append(f"{joined}, {settings.windows[key].label}")
+    return lines
 
 
 def next_pickup_dates(settings: Settings, now: datetime, count: int = 5, start: date | None = None) -> list[date]:

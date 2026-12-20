@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from juniper.agents.base import (
     HISTORY_NOTE,
     ITEMS_SCHEMA,
+    PICKUP_TIME_SCHEMA,
     AgentReply,
     Tool,
     date_context,
@@ -36,12 +37,23 @@ Code decides all of these; you only relay what the tools return.
 - Only offer pickup dates the tools say are open. Pickup is the only option (no delivery). Payment is at pickup.
 - New customers are onboarded in a fixed order, and the app writes those texts itself: \
 (1) while their {details} is missing, the app asks for it; \
-(2) once it is saved, the app sends the menu with prices and options plus the nearest open pickup \
-dates, and asks what they would like to order. Your job during onboarding is to save any name and email \
+(2) once it is saved, the app sends the menu with prices and options, the general pickup days and \
+hours with the notice period, and asks what they would like, the pickup date and time, and how they \
+will pay. Your job during onboarding is to save any name and email \
 the customer gives with save_customer_details as soon as you see them, in the same turn. If they also \
 asked for a specific order in that message, go ahead and propose it.
+- A new order needs items, a pickup date, a pickup time and a payment method. Ask for whatever is \
+missing before you call propose_order; ask for the missing pieces together in one short message.
+- Pickup date: if the customer names a weekday or "tomorrow" style day without the calendar date (for \
+example "wed at 3pm"), do not assume which week. Ask which date they mean and offer the next open dates \
+for that weekday from get_pickup_options, for example "Wednesday, December 23 or Wednesday, December 30?". \
+If they give the calendar date ("wed dec 23 at 3pm"), use it.
+- Pickup time: pass it as 24-hour HH:MM. It must fall inside that day's pickup window; if it does not, \
+say the window and ask for a time inside it.
+- Payment method: one of {payment_methods}. Payment still happens at pickup; this records how they \
+plan to pay.
 - To place, change or cancel an order: call the matching propose_ tool, read the returned summary back \
-(items, total, pickup day and window), and ask the customer to confirm. Only after the customer replies \
+(items, total, pickup day and time, payment method), and ask the customer to confirm. Only after the customer replies \
 yes in a new message, call confirm_pending_action. If they want something different, propose again. \
 If they say no, call discard_pending_action.
 - When confirm_pending_action succeeds, the confirmation text with the order details is the whole reply \
@@ -90,8 +102,7 @@ def _menu(settings) -> dict:
 
 
 def welcome_text(settings, name: str | None, now=None) -> str:
-    """The fixed text a new customer gets once their name and email are on file: menu, nearest dates, ask."""
-    now = now or clock.now()
+    """The fixed text a new customer gets once their details are on file: menu, pickup hours, ask."""
     first = (name or "").split()[0] if name else ""
     lines = [f"Thanks, {first}! Here is our menu:" if first else "Thanks! Here is our menu:"]
     for item in settings.active_menu():
@@ -99,15 +110,16 @@ def welcome_text(settings, name: str | None, now=None) -> str:
         if item.variants:
             line += f" (choose {_or_list(item.variants)})"
         lines.append(line)
-    days = rules.next_pickup_dates(settings, now, settings.welcome_pickup_options)
-    if days:
-        lines.append("")
-        lines.append("Next pickup dates:")
-        for d in days:
-            cutoff = formatting.format_datetime(rules.order_cutoff(settings, d), settings)
-            lines.append(f"{formatting.format_date(d)}, {rules.window_for_date(settings, d).label} (order by {cutoff})")
     lines.append("")
-    lines.append("Pickup only, pay at pickup. What would you like to order, and for which day?")
+    lines.append("Pickup hours:")
+    lines.extend(rules.availability_lines(settings))
+    notice = f"Please order at least {settings.order_cutoff_hours} hours before your pickup window starts"
+    lines.append(notice + ("." if settings.same_day_orders else ", no same-day orders."))
+    lines.append("")
+    lines.append(
+        "What would you like to order, and what date and time would you like to pick it up? "
+        f"Also, how would you like to pay at pickup: {_or_list([m.title() for m in settings.payment_methods])}?"
+    )
     return "\n".join(lines)
 
 
@@ -156,7 +168,7 @@ def order_view(settings, order) -> dict:
         "payment_status": order.payment_status.value,
         "items": orders.describe_items(order),
         "total": formatting.format_money(order.total),
-        "pickup": orders.pickup_text(settings, order.pickup_date, window.label if window else None),
+        "pickup": orders.pickup_text(settings, order.pickup_date, window.label if window else None, order.pickup_time),
         "notes": order.notes,
         "payment_method": order.payment_method,
     }
@@ -203,25 +215,33 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         return quote.as_dict(settings)
 
     def propose_order(
-        items: list[dict], pickup_date: str, notes: str | None = None, payment_method: str | None = None
+        items: list[dict],
+        pickup_date: str,
+        pickup_time: str | None = None,
+        payment_method: str | None = None,
+        notes: str | None = None,
     ) -> dict:
         c = customer()
         if not c.has_details:
             raise RuleError(
                 f"Ask for the customer's {orders.details_wanted(settings)} and save it before placing an order."
             )
+        at = rules.parse_time(pickup_time)
+        if at is None:
+            raise RuleError("Ask the customer what time they will pick up (inside that day's window) first.")
+        if not payment_method:
+            raise RuleError(f"Ask how the customer will pay at pickup ({', '.join(settings.payment_methods)}) first.")
         rules.check_payment_method(settings, payment_method)
-        quote = orders.quote_order(session, items, parse_date(pickup_date))
+        quote = orders.quote_order(session, items, parse_date(pickup_date), pickup_time=at)
         q = quote.as_dict(settings)
         summary = (
-            f"New order: {_item_text(quote)}. Total {q['total']}, paid at pickup. "
-            f"Pickup {q['pickup']}."
-            + (f" Notes: {notes}." if notes else "")
-            + (f" Paying by {payment_method}." if payment_method else "")
+            f"New order: {_item_text(quote)}. Total {q['total']}, paid at pickup by {payment_method}. "
+            f"Pickup {q['pickup']}." + (f" Notes: {notes}." if notes else "")
         )
         payload = {
             "items": items,
             "pickup_date": quote.pickup_date.isoformat(),
+            "pickup_time": at.strftime("%H:%M"),
             "notes": notes,
             "payment_method": payment_method,
         }
@@ -236,6 +256,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         order_ref: str,
         items: list[dict] | None = None,
         pickup_date: str | None = None,
+        pickup_time: str | None = None,
         notes: str | None = None,
         payment_method: str | None = None,
     ) -> dict:
@@ -248,15 +269,19 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             else [{"item_key": i.item_key, "variant": i.variant, "quantity": i.quantity} for i in order.items]
         )
         new_date = parse_date(pickup_date) if pickup_date else order.pickup_date
-        quote = orders.quote_order(session, new_items, new_date, exclude_order_id=order.id)
+        new_time = rules.parse_time(pickup_time) or order.pickup_time
+        quote = orders.quote_order(session, new_items, new_date, exclude_order_id=order.id, pickup_time=new_time)
         q = quote.as_dict(settings)
         summary = f"Change order {order.ref} to: {_item_text(quote)}. New total {q['total']}. Pickup {q['pickup']}."
+        if payment_method:
+            summary += f" Paying by {payment_method}."
         if notes is not None:
             summary += f" Notes: {notes or 'none'}."
         payload = {
             "order_ref": order.ref,
             "items": items,
             "pickup_date": pickup_date,
+            "pickup_time": pickup_time,
             "notes": notes,
             "payment_method": payment_method,
         }
@@ -328,8 +353,13 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             {
                 "items": ITEMS_SCHEMA,
                 "pickup_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "pickup_time": PICKUP_TIME_SCHEMA,
+                "payment_method": {
+                    "type": "string",
+                    "enum": list(settings.payment_methods),
+                    "description": "How the customer said they will pay at pickup. Required: ask if unknown.",
+                },
                 "notes": {"type": "string", "description": "Customizations or requests"},
-                "payment_method": {"type": "string", "enum": list(settings.payment_methods)},
             },
             propose_order,
             ["items", "pickup_date"],
@@ -348,6 +378,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                 "order_ref": {"type": "string"},
                 "items": ITEMS_SCHEMA,
                 "pickup_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "pickup_time": PICKUP_TIME_SCHEMA,
                 "notes": {"type": "string"},
                 "payment_method": {"type": "string", "enum": list(settings.payment_methods)},
             },
@@ -416,6 +447,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
     system = SYSTEM_PROMPT.format(
         business_name=settings.business_name,
         details=orders.details_wanted(settings),
+        payment_methods=", ".join(settings.payment_methods),
         date_context=date_context(settings),
         history_note=HISTORY_NOTE,
         done_context=done_context(actions.recent_done(session, conv)),
@@ -446,7 +478,7 @@ def onboarding_reply(settings, conv: Conversation, customer, reply: AgentReply, 
     The steps are fixed so every channel behaves the same: ask for what is missing, then once both
     are saved send the menu and nearest pickup dates and ask for the order. The model's own text is kept
     only when it did something the script does not cover: handed off to the baker, explained a rejected
-    name or email, or proposed an order the customer already asked for.
+    name or email, or tried to propose an order the customer already asked for.
     """
     if conv.handoff:
         return reply.text
@@ -455,5 +487,8 @@ def onboarding_reply(settings, conv: Conversation, customer, reply: AgentReply, 
     if not customer.has_details:
         return ask_details_text(settings, customer, first_contact)
     if conv.pending_action is not None or customer.orders:
+        return reply.text
+    if any(t.startswith("propose_order(") for t in reply.tools_used):
+        # They already asked for an order in this message: the model is asking for what it still needs.
         return reply.text
     return welcome_text(settings, customer.name)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import func, or_, select
@@ -167,6 +167,7 @@ class Quote:
     window_key: str | None
     window_label: str | None
     cutoff: datetime | None
+    pickup_time: time | None = None
 
     def as_dict(self, settings: Settings) -> dict:
         return {
@@ -181,7 +182,7 @@ class Quote:
                 for line in self.priced.lines
             ],
             "total": formatting.format_money(self.priced.total),
-            "pickup": pickup_text(settings, self.pickup_date, self.window_label),
+            "pickup": pickup_text(settings, self.pickup_date, self.window_label, self.pickup_time),
             "change_deadline": formatting.format_datetime(self.cutoff, settings) if self.cutoff else None,
         }
 
@@ -195,6 +196,7 @@ def quote_order(
     exclude_order_id: uuid.UUID | None = None,
     settings: Settings | None = None,
     now: datetime | None = None,
+    pickup_time: time | None = None,
 ) -> Quote:
     """Validate and price an order without saving anything."""
     settings = settings or get_settings()
@@ -208,13 +210,19 @@ def quote_order(
             options = ", ".join(formatting.format_date(d) for d in rules.next_pickup_dates(settings, now, 4))
             raise RuleError(f"{check.reason} Next open pickup dates: {options}.")
         cutoff = check.cutoff
+        if pickup_time is not None:
+            rules.check_pickup_time(settings, pickup_date, pickup_time)
     elif window is not None:
         cutoff = rules.order_cutoff(settings, pickup_date)
     rules.check_weekly_limit(settings, loaves_booked_in_week(session, pickup_date, exclude_order_id), priced.loaf_count)
-    return Quote(priced, pickup_date, window.key if window else None, window.label if window else None, cutoff)
+    return Quote(
+        priced, pickup_date, window.key if window else None, window.label if window else None, cutoff, pickup_time
+    )
 
 
-def pickup_text(settings: Settings, day: date, window_label: str | None) -> str:
+def pickup_text(settings: Settings, day: date, window_label: str | None, pickup_time: time | None = None) -> str:
+    if pickup_time is not None:
+        return f"{formatting.format_date(day)} at {formatting.format_time(pickup_time)}"
     return f"{formatting.format_date(day)}, {window_label}" if window_label else formatting.format_date(day)
 
 
@@ -238,6 +246,7 @@ def _apply_quote(order: Order, quote: Quote) -> None:
     order.total = quote.priced.total
     order.pickup_date = quote.pickup_date
     order.pickup_window = quote.window_key
+    order.pickup_time = quote.pickup_time
 
 
 def snapshot(order: Order) -> dict:
@@ -248,6 +257,7 @@ def snapshot(order: Order) -> dict:
         "payment_method": order.payment_method,
         "pickup_date": order.pickup_date.isoformat(),
         "pickup_window": order.pickup_window,
+        "pickup_time": order.pickup_time.strftime("%H:%M") if order.pickup_time else None,
         "total": str(order.total),
         "notes": order.notes,
         "items": [
@@ -268,13 +278,14 @@ def create_order(
     payment_method: str | None = None,
     source: OrderSource = OrderSource.text,
     enforce_schedule: bool = True,
+    pickup_time: time | None = None,
 ) -> Order:
     settings = get_settings()
     if source == OrderSource.text and not customer.has_details:
         raise RuleError(f"We need the customer's {details_wanted(get_settings())} before the first order.")
     if notes and not settings.allow_customizations:
         notes = None
-    quote = quote_order(session, items, pickup_date, enforce_schedule=enforce_schedule)
+    quote = quote_order(session, items, pickup_date, enforce_schedule=enforce_schedule, pickup_time=pickup_time)
     order = Order(
         customer=customer,
         notes=(notes or "").strip() or None,
@@ -301,6 +312,7 @@ def change_order(
     pickup_date: date | None = None,
     notes: str | None = None,
     payment_method: str | None = None,
+    pickup_time: time | None = None,
 ) -> Order:
     settings = get_settings()
     now = clock.now()
@@ -316,7 +328,15 @@ def change_order(
     )
     new_date = pickup_date or order.pickup_date
     # Customers are held to the schedule and cutoff; the baker may book any day.
-    quote = quote_order(session, new_items, new_date, enforce_schedule=by_customer, exclude_order_id=order.id)
+    new_time = pickup_time or order.pickup_time
+    quote = quote_order(
+        session,
+        new_items,
+        new_date,
+        enforce_schedule=by_customer,
+        exclude_order_id=order.id,
+        pickup_time=new_time,
+    )
     _apply_quote(order, quote)
     if notes is not None:
         order.notes = notes.strip() or None
@@ -466,7 +486,7 @@ def _template_values(settings: Settings, order: Order, action: str) -> dict:
             for i in order.items
         ),
         "total": formatting.format_money(order.total),
-        "pickup": pickup_text(settings, order.pickup_date, window.label if window else None),
+        "pickup": pickup_text(settings, order.pickup_date, window.label if window else None, order.pickup_time),
         "payment_line": settings.payment_instructions,
         "location_line": settings.pickup_location_note,
         "notes": order.notes or "",

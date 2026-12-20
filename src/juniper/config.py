@@ -67,8 +67,6 @@ class Settings:
     baker_email: str = ""
     # Fixed reply when a customer's text is not about bread or orders.
     off_topic_reply: str = ""
-    # How many of the nearest open pickup dates a new customer sees with the menu.
-    welcome_pickup_options: int = 3
     templates: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -182,7 +180,6 @@ def load_settings(path: str | Path | None = None) -> Settings:
         confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
         baker_email=str(business.get("baker_email") or "").strip(),
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
-        welcome_pickup_options=int(orders.get("welcome_pickup_options", 3)),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
     )
 

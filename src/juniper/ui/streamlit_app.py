@@ -432,6 +432,7 @@ with tab_orders:
                 "Ref": o.ref,
                 "Pickup": o.pickup_date,
                 "Window": window_label(o.pickup_window),
+                "Time": formatting.format_time(o.pickup_time) if o.pickup_time else "",
                 "Customer": o.customer.name if o.customer else "",
                 "Phone": o.customer.phone if o.customer else "",
                 "Items": orders.describe_items(o),
