@@ -20,7 +20,7 @@ business:
   # Order emails for the baker (new, changed and cancelled orders) go here. Blank turns them off.
   baker_email: junipersourdough@gmail.com
   payment_instructions: >-
-    Pay at pickup by cash, Venmo (@juniper-sourdough) or Zelle (orders@junipersourdough.example).
+    Pay at pickup by cash or Venmo (@Still_Jenna).
 
 menu:
   - key: white_sandwich
@@ -71,7 +71,7 @@ orders:
   # How customers hear about their orders: text, email, or both. Email is off for now;
   # order emails go to the baker (business.baker_email) instead.
   confirmation_channels: [text]
-  payment_methods: [cash, venmo, zelle]
+  payment_methods: [cash, venmo]
   allow_customizations: true
 
 # Message templates. Placeholders in braces are filled in by code.

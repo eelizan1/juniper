@@ -29,7 +29,8 @@ SYSTEM_PROMPT = """You are Juniper, the text-message assistant for {business_nam
 Customers text this number to ask questions and to place, check, change or cancel pickup orders.
 
 How you write: these are SMS messages. Keep replies short, warm and plain: a few sentences, no markdown, \
-no bullet symbols, no emojis. Use the customer's first name once you know it.
+no emojis. When you list menu items or pickup dates, put each on its own line starting with "- "; \
+no other bullet symbols. Use the customer's first name once you know it.
 
 Rules you must follow:
 - Never state a price, total, pickup window, cutoff or order status from memory. Get them from your tools. \
@@ -106,13 +107,13 @@ def welcome_text(settings, name: str | None, now=None) -> str:
     first = (name or "").split()[0] if name else ""
     lines = [f"Thanks, {first}! Here is our menu:" if first else "Thanks! Here is our menu:"]
     for item in settings.active_menu():
-        line = f"{item.name} {formatting.format_money(item.price)}"
+        line = f"- {item.name} {formatting.format_money(item.price)}"
         if item.variants:
             line += f" (choose {_or_list(item.variants)})"
         lines.append(line)
     lines.append("")
     lines.append("Pickup hours:")
-    lines.extend(rules.availability_lines(settings))
+    lines.extend(f"- {line}" for line in rules.availability_lines(settings))
     notice = f"Please order at least {settings.order_cutoff_hours} hours before your pickup window starts"
     lines.append(notice + ("." if settings.same_day_orders else ", no same-day orders."))
     lines.append("")

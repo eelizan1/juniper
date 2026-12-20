@@ -255,15 +255,15 @@ def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     reply = router.handle_inbound(NEW, "Ana Lee, ana@example.com")
     assert reply == customer_agent.welcome_text(get_settings(), "Ana Lee")
     assert reply.startswith("Thanks, Ana! Here is our menu:")
-    assert "White Sandwich Loaf $10.00" in reply
-    assert "Chilli Oil, Green Onion and Cheddar $15.00 (choose Mild, Medium or Hot)" in reply
+    assert "\n- White Sandwich Loaf $10.00\n" in reply
+    assert "\n- Chilli Oil, Green Onion and Cheddar $15.00 (choose Mild, Medium or Hot)\n" in reply
     # General hours and the notice period, not a list of specific dates.
-    assert "Monday and Wednesday, 12 pm to 5 pm" in reply
-    assert "Tuesday, Thursday and Friday, 5 pm to 10 pm" in reply
+    assert "\n- Monday and Wednesday, 12 pm to 5 pm\n" in reply
+    assert "\n- Tuesday, Thursday and Friday, 5 pm to 10 pm\n" in reply
     assert "at least 48 hours before your pickup window starts, no same-day orders" in reply
     assert "December" not in reply
     assert "what date and time would you like to pick it up?" in reply
-    assert reply.endswith("how would you like to pay at pickup: Cash, Venmo or Zelle?")
+    assert reply.endswith("how would you like to pay at pickup: Cash or Venmo?")
 
 
 def test_rejected_email_keeps_the_model_explanation(fresh_db, monkeypatch):
@@ -379,16 +379,16 @@ def test_order_records_pickup_time_and_payment_method(fresh_db, monkeypatch):
     use(
         monkeypatch,
         [
-            [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="15:00", payment_method="zelle")],
-            [text("2 White Sandwich Loaves, $20.00, Wednesday at 3 pm, Zelle. Shall I place it?")],
+            [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="15:00", payment_method="venmo")],
+            [text("2 White Sandwich Loaves, $20.00, Wednesday at 3 pm, Venmo. Shall I place it?")],
         ],
     )
-    router.handle_inbound(NEW, "2 white loaves wed dec 16 at 3pm, zelle")
+    router.handle_inbound(NEW, "2 white loaves wed dec 16 at 3pm, venmo")
     use(monkeypatch, [[tool("confirm_pending_action")], [text("ignored")]])
     router.handle_inbound(NEW, "yes")
     with db.session_scope() as s:
         order = s.scalars(select(Order)).one()
-        assert order.payment_method == "zelle"
+        assert order.payment_method == "venmo"
         assert order.pickup_time.strftime("%H:%M") == "15:00"
         assert "Pickup Wednesday, December 16 at 3 pm" in messages_of(s, NEW)[-1][1]
 

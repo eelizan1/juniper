@@ -57,7 +57,7 @@ def seed() -> None:
             ],
             open_days[2],
             actor="system",
-            payment_method="zelle",
+            payment_method="venmo",
         )
 
         # A past order, picked up and paid.
