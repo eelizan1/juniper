@@ -44,14 +44,16 @@ Rules you must follow:
 - Get every number, total, status and date from tools. Never compute prices yourself.
 - Every change goes through a propose_ tool first. Read back the summary and ask her to confirm. \
 Call confirm_pending_action only after she replies yes in a new message. If she says no, discard it.
-- One proposal can be pending at a time. To do several changes, do them one after another.
+- One proposal can be pending at a time. To do several changes, do them one after another, except \
+availability changes, which take several days or dates in one proposal.
 - Orders are referred to by a reference like J-4F7Q2K. If she names a customer instead, look the order up \
 with list_orders and ask if it is ambiguous.
 - Messages to customers are sent from the Juniper number. Draft them in a friendly voice and confirm the text first.
 - A manual order needs a payment method (how the customer pays or will pay). If she did not say, ask \
 before proposing it. A pickup time is optional; record it when she gives one.
 - Pickup availability (weekly hours, closed dates, order notice) is hers to change. Use get_availability \
-to see it and the propose_ tools to change it, one day or date per proposal. Changes apply to the very \
+to see it and the propose_ tools to change it. Put every day or date she asked for in one proposal, \
+so she confirms once (hours that differ by day need one proposal per set of hours). Changes apply to the very \
 next customer text. They never move existing orders: if a proposal says orders are booked on that day, \
 include that in the read-back so she can decide whether to message those customers.
 - If a tool fails unexpectedly, tell her plainly what failed.
@@ -253,42 +255,58 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         more = f" and {len(found) - 5} more" if len(found) > 5 else ""
         return f" Already booked then, and not moved by this: {refs}{more}."
 
-    def propose_weekly_hours(day: str, closed: bool = False, start: str | None = None, end: str | None = None) -> dict:
-        weekday = availability.parse_weekday(day)
-        name = availability.DAY_NAMES[weekday]
-        current = availability.load(session)
-        today = rules.local_today(settings, clock.now())
+    def _and(values: list[str]) -> str:
+        return values[0] if len(values) == 1 else ", ".join(values[:-1]) + " and " + values[-1]
+
+    def _check_edits(edits: list[dict]) -> None:
+        """Apply the edits to the current values without saving, so a bad one is refused now."""
+        av = availability.load(session)
+        for edit in edits:
+            av = actions.apply_availability_edit(av, edit)
+
+    def propose_weekly_hours(
+        days: list[str], closed: bool = False, start: str | None = None, end: str | None = None
+    ) -> dict:
+        weekdays = sorted({availability.parse_weekday(d) for d in days or []})
+        if not weekdays:
+            raise RuleError("Name at least one day of the week.")
+        names = [availability.DAY_NAMES[w] for w in weekdays]
         if closed:
-            payload = {"edit": "close_weekday", "weekday": weekday}
-            availability.close_weekday(current, weekday)
-            summary = f"Stop pickup on {name}s."
+            edits = [{"edit": "close_weekday", "weekday": w} for w in weekdays]
+            summary = f"Stop pickup on {_and([n + 's' for n in names])}."
         else:
             if not start or not end:
                 raise RuleError("Give the start and end time (24-hour HH:MM), or closed=true.")
-            updated = availability.set_day_hours(current, weekday, start, end)
-            payload = {"edit": "day_hours", "weekday": weekday, "start": start, "end": end}
-            summary = f"Set {name} pickup hours to {updated.windows[updated.schedule[weekday]].label}."
-        summary += _booked_note(availability.open_orders_on(session, today, weekday=weekday))
-        return actions.propose(session, conv, "availability", payload, summary)
-
-    def propose_closed_date(date: str, note: str | None = None, reopen: bool = False) -> dict:
-        day = parse_date(date)
-        current = availability.load(session)
+            edits = [{"edit": "day_hours", "weekday": w, "start": start, "end": end} for w in weekdays]
+            label = availability.window_label(rules.parse_time(start), rules.parse_time(end))
+            summary = f"Set {_and(names)} pickup hours to {label}."
+        _check_edits(edits)
         today = rules.local_today(settings, clock.now())
-        label = formatting.format_date(day)
+        booked = [o for w in weekdays for o in availability.open_orders_on(session, today, weekday=w)]
+        summary += _booked_note(sorted(booked, key=lambda o: o.pickup_date))
+        return actions.propose(session, conv, "availability", {"edits": edits}, summary)
+
+    def propose_closed_dates(dates: list[str], note: str | None = None, reopen: bool = False) -> dict:
+        days = sorted({parse_date(d) for d in dates or []})
+        if not days:
+            raise RuleError("Give at least one date.")
+        today = rules.local_today(settings, clock.now())
+        labels = [formatting.format_date(d) for d in days]
         if reopen:
-            availability.reopen_date(current, day)
-            payload = {"edit": "reopen_date", "date": day.isoformat()}
-            summary = f"Reopen {label} for pickup."
+            edits = [{"edit": "reopen_date", "date": d.isoformat()} for d in days]
+            summary = f"Reopen {_and(labels)} for pickup."
         else:
-            if day < today:
-                raise RuleError(f"{label} is in the past.")
-            payload = {"edit": "close_date", "date": day.isoformat(), "note": (note or "").strip()}
-            summary = (
-                f"Close {label}" + (f" ({note.strip()})" if note and note.strip() else "") + ": no pickup that day."
-            )
-            summary += _booked_note(availability.open_orders_on(session, today, day=day))
-        return actions.propose(session, conv, "availability", payload, summary)
+            past = [formatting.format_date(d) for d in days if d < today]
+            if past:
+                raise RuleError(f"{_and(past)} {'is' if len(past) == 1 else 'are'} in the past.")
+            note = (note or "").strip()
+            edits = [{"edit": "close_date", "date": d.isoformat(), "note": note} for d in days]
+            that = "that day" if len(days) == 1 else "those days"
+            summary = f"Close {_and(labels)}" + (f" ({note})" if note else "") + f": no pickup {that}."
+            booked = [o for d in days for o in availability.open_orders_on(session, today, day=d)]
+            summary += _booked_note(booked)
+        _check_edits(edits)
+        return actions.propose(session, conv, "availability", {"edits": edits}, summary)
 
     def propose_order_notice(hours: int) -> dict:
         availability.set_notice(availability.load(session), hours)
@@ -408,26 +426,31 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         ),
         Tool(
             "propose_weekly_hours",
-            "Propose new regular pickup hours for one weekday, or closed=true to stop pickup on that weekday.",
+            "Propose new regular pickup hours for one or more weekdays (all get the same hours), "
+            "or closed=true to stop pickup on them. One proposal for all the days she named.",
             {
-                "day": {"type": "string", "enum": [d.lower() for d in availability.DAY_NAMES]},
+                "days": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": [d.lower() for d in availability.DAY_NAMES]},
+                },
                 "closed": {"type": "boolean"},
                 "start": {"type": "string", "description": "24-hour HH:MM, for example 12:00"},
                 "end": {"type": "string", "description": "24-hour HH:MM, for example 17:00"},
             },
             propose_weekly_hours,
-            ["day"],
+            ["days"],
         ),
         Tool(
-            "propose_closed_date",
-            "Propose closing one date (holiday, time off), or reopen=true to undo a closed date.",
+            "propose_closed_dates",
+            "Propose closing one or more dates (holiday, time off), or reopen=true to undo closed dates. "
+            "One proposal for all the dates she named; list every date of a range.",
             {
-                "date": {"type": "string", "description": "YYYY-MM-DD"},
+                "dates": {"type": "array", "items": {"type": "string", "description": "YYYY-MM-DD"}},
                 "note": {"type": "string", "description": "Optional reason customers see, for example Christmas"},
                 "reopen": {"type": "boolean"},
             },
-            propose_closed_date,
-            ["date"],
+            propose_closed_dates,
+            ["dates"],
         ),
         Tool(
             "propose_order_notice",

@@ -23,10 +23,11 @@ table, and from then on the table is what counts. The baker changes them by aski
 
 - "What are my pickup hours?"
 - "Mondays 1 to 6 pm" or "no more Wednesday pickups"
-- "Closed Dec 25 for Christmas" or "open Dec 25 again"
+- "Closed Dec 23 to 25 for the holidays" or "open Dec 25 again"
 - "Make the notice 72 hours"
 
-Each change is read back and only saved after she replies yes, the same as order changes. It applies
+Each change is read back and only saved after she replies yes, the same as order changes. Several
+days or dates asked for together are one change with one yes. It applies
 to the very next text: the welcome message, the dates customers are offered, date checks and
 change deadlines all read the stored values. Existing orders are never moved; if a change touches a
 day that already has orders, the read-back names them. Every change is written to the audit log. The demo's Availability tab shows the current weekly

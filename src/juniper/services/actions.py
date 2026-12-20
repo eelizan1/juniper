@@ -161,7 +161,9 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
         return {"status": "done", "sent_to": p["phone"]}
 
     if kind == "availability":
-        av = apply_availability_edit(availability.load(session), p)
+        av = availability.load(session)
+        for edit in p.get("edits") or [p]:  # older proposals held a single edit
+            av = apply_availability_edit(av, edit)
         availability.save(session, av, actor)
         return {"status": "done", "availability": availability.describe(av, clock.now(), get_settings())}
 
