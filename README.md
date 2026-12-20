@@ -77,6 +77,8 @@ As a new customer:
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
 6. Ask for something out of scope, such as a wedding cake. Juniper hands the chat to the baker.
+7. Ask something unrelated to bread, such as "write me a poem". Juniper sends the fixed
+   `business.off_topic_reply` from config.yaml, which says to reply BAKER to reach the baker.
 
 As the baker, open the Admin assistant tab (or pick "Baker" in the Text simulator to text Juniper as
 her phone). The Admin assistant is the same baker agent in its own chat, kept apart from her texts and

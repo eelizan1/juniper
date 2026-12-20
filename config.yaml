@@ -8,6 +8,11 @@ business:
   greeting: >-
     Hi, this is Juniper Sourdough! We bake small-batch sourdough for pickup.
     Before we get started, could you tell me your full name and email address?
+  # Sent instead of an AI answer when a customer's text is not about bread or orders.
+  off_topic_reply: >-
+    Sorry, I can only help with bread orders here: our menu, pickup times, and placing,
+    changing or cancelling an order. If you'd like to reach the baker about something else,
+    just reply BAKER and I'll pass your message along.
   pickup_location_note: >-
     Pickup is at the front porch. Text this number when you arrive.
   payment_instructions: >-

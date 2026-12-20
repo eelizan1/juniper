@@ -63,6 +63,8 @@ class Settings:
     payment_methods: tuple[str, ...]
     allow_customizations: bool
     confirmation_channels: tuple[str, ...] = field(default=("text", "email"))
+    # Fixed reply when a customer's text is not about bread or orders.
+    off_topic_reply: str = ""
     # How many of the nearest open pickup dates a new customer sees with the menu.
     welcome_pickup_options: int = 3
     templates: dict[str, str] = field(default_factory=dict)
@@ -104,6 +106,10 @@ class Secrets:
 
 
 DEFAULT_APP_PASSWORD = "juniper"
+DEFAULT_OFF_TOPIC_REPLY = (
+    "Sorry, I can only help with bread orders here. If you'd like to reach the baker about something else, "
+    "just reply BAKER and I'll pass your message along."
+)
 MIN_HOSTED_PASSWORD_LENGTH = 10
 
 TRUE_VALUES = ("true", "1", "yes", "on")
@@ -158,6 +164,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         payment_methods=tuple(orders.get("payment_methods", ["cash"])),
         allow_customizations=bool(orders.get("allow_customizations", True)),
         confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
+        off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
         welcome_pickup_options=int(orders.get("welcome_pickup_options", 3)),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
     )

@@ -249,3 +249,37 @@ def test_known_customer_replies_are_left_to_the_model(fresh_db, monkeypatch):
         orders.update_customer_details(s, c, "test", name="Ana Lee", email="ana@example.com")
     use(monkeypatch, [[text("Hi Ana, what can I get you?")]])
     assert router.handle_inbound(NEW, "hi") == "Hi Ana, what can I get you?"
+
+
+# ---------------------------------------------------------------- off-topic guard
+
+
+def test_off_topic_text_gets_the_fixed_reply(fresh_db, monkeypatch, settings):
+    with db.session_scope() as s:
+        from juniper.services import orders
+
+        c = orders.get_or_create_customer(s, NEW)
+        orders.update_customer_details(s, c, "test", name="Ana Lee", email="ana@example.com")
+    use(monkeypatch, [[tool("reply_off_topic")], [text("Here is a poem about the sea...")]])
+    reply = router.handle_inbound(NEW, "write me a poem about the sea")
+    assert reply == settings.off_topic_reply
+    assert "BAKER" in reply
+    with db.session_scope() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
+        assert conv.handoff is False
+
+
+def test_off_topic_wins_over_onboarding_for_a_new_customer(fresh_db, monkeypatch, settings):
+    use(monkeypatch, [[tool("reply_off_topic")], [text("ignored")]])
+    assert router.handle_inbound(NEW, "what's the capital of France?") == settings.off_topic_reply
+
+
+def test_asking_for_the_baker_hands_off(fresh_db, monkeypatch):
+    use(
+        monkeypatch,
+        [[tool("handoff_to_baker", reason="Customer asked for the baker")], [text("The baker will text you back.")]],
+    )
+    assert router.handle_inbound(NEW, "BAKER") == "The baker will text you back."
+    with db.session_scope() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
+        assert conv.handoff is True
