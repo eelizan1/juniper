@@ -265,6 +265,7 @@ def snapshot(order: Order) -> dict:
         "pickup_time": order.pickup_time.strftime("%H:%M") if order.pickup_time else None,
         "total": str(order.total),
         "notes": order.notes,
+        "location": order.location,
         "location_request": order.location_request,
         "location_status": order.location_status.value if order.location_status else None,
         "items": [
@@ -304,10 +305,15 @@ def create_order(
         payment_status=PaymentStatus.unpaid,
     )
     _apply_quote(order, quote)
+    order.location = settings.pickup_location or None
     if location_request:
         order.location_request = location_request
         # The baker's own orders need no approval; a customer's request waits for her.
-        order.location_status = LocationStatus.pending if source == OrderSource.text else LocationStatus.approved
+        if source == OrderSource.text:
+            order.location_status = LocationStatus.pending
+        else:
+            order.location_status = LocationStatus.approved
+            order.location = location_request
     session.add(order)
     session.flush()
     audit(session, actor, "order_created", order, after=snapshot(order))
@@ -359,7 +365,7 @@ def change_order(
     if payment_method is not None:
         order.payment_method = rules.check_payment_method(settings, payment_method)
     if location_request is not None:
-        _set_location_request(order, location_request, by_customer=by_customer)
+        _set_location_request(settings, order, location_request, by_customer=by_customer)
     order.updated_at = now
     session.flush()
     audit(session, actor, "order_changed", order, before=before, after=snapshot(order))
@@ -367,17 +373,23 @@ def change_order(
     return order
 
 
-def _set_location_request(order: Order, place: str, *, by_customer: bool) -> None:
+def _set_location_request(settings: Settings, order: Order, place: str, *, by_customer: bool) -> None:
+    """A customer's new place waits for the baker (the order keeps its current location); the baker's applies now."""
     place = " ".join((place or "").split())
     if not place:
         order.location_request = None
         order.location_status = None
+        order.location = settings.pickup_location or None
         return
     place = rules.check_location_request(place)
     if by_customer and place == order.location_request and order.location_status != LocationStatus.declined:
         return  # same request again: keep its current answer
     order.location_request = place
-    order.location_status = LocationStatus.pending if by_customer else LocationStatus.approved
+    if by_customer:
+        order.location_status = LocationStatus.pending
+    else:
+        order.location_status = LocationStatus.approved
+        order.location = place
 
 
 def pending_location_requests(session: Session) -> list[Order]:
@@ -399,6 +411,8 @@ def decide_location_request(
     if order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
         raise RuleError(f"Order {order.ref} is {order.status.value}.")
     order.location_status = LocationStatus.approved if approve else LocationStatus.declined
+    if approve:
+        order.location = order.location_request
     order.updated_at = clock.now()
     session.flush()
     audit(
@@ -417,7 +431,7 @@ def decide_location_request(
         default = (
             "{business_name}: pickup for order {ref} is now at {requested_location}."
             if approve
-            else "{business_name}: pickup for order {ref} stays at {default_location}."
+            else "{business_name}: pickup for order {ref} stays at {location}."
         )
         text = settings.templates.get(key, default).format(**values)
         conversations.send_text(session, order.customer.phone, " ".join(text.split()), author="system")
@@ -426,7 +440,7 @@ def decide_location_request(
 
 def location_text(settings: Settings, order: Order) -> str:
     """Where this order is picked up."""
-    return order.custom_location or settings.pickup_location
+    return order.location or settings.pickup_location
 
 
 def location_request_line(order: Order) -> str:
@@ -632,8 +646,8 @@ def baker_order_text(order: Order, action: str, values: dict) -> str:
             f" Location request: {order.location_request} (instead of {values['default_location']})."
             " Text me approve or decline."
         )
-    elif order.custom_location:
-        text += f" Pickup at {order.custom_location}."
+    elif order.location and order.location != values["default_location"]:
+        text += f" Pickup at {order.location}."
     if order.notes:
         text += f" Notes: {order.notes}"
     return text

@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from juniper.config import get_secrets
-from juniper.models import LocationStatus, Message, OrderSource
+from juniper.models import LocationStatus, Message, Order, OrderSource
 from juniper.services import actions, conversations, orders
 from juniper.services.rules import RuleError
 
@@ -35,11 +35,13 @@ def test_confirmation_names_the_usual_location(session, customer):
     (text,) = texts_to(session, PHONE)
     assert f"at {ACE}." in text
     assert "asked to pick up" not in text
+    assert session.scalars(select(Order)).one().location == ACE  # stored on the order
 
 
 def test_customer_request_waits_for_the_baker(session, customer):
     order = orders.create_order(session, customer, LOAF, WED, actor="customer agent", location_request=PARK)
     assert order.location_status == LocationStatus.pending
+    assert order.location == ACE  # unchanged until the baker approves
     assert orders.location_text(orders.get_settings(), order) == ACE
     (text,) = texts_to(session, PHONE)
     assert f"at {ACE}." in text and f"You asked to pick up at {PARK} instead" in text
@@ -64,6 +66,7 @@ def test_declining_keeps_the_usual_location(session, customer, settings):
     order = orders.create_order(session, customer, LOAF, WED, actor="customer agent", location_request=PARK)
     orders.decide_location_request(session, order, approve=False, actor="baker")
     assert order.location_status == LocationStatus.declined
+    assert order.location == ACE
     assert orders.location_text(settings, order) == ACE
     last = texts_to(session, PHONE)[-1]
     assert f"can't do pickup at {PARK}" in last and f"Pickup stays at {ACE}" in last
@@ -74,7 +77,7 @@ def test_customer_can_request_on_an_existing_order_and_drop_it(session, customer
     orders.change_order(session, order, actor="customer agent", by_customer=True, location_request=PARK)
     assert order.location_pending
     orders.change_order(session, order, actor="customer agent", by_customer=True, location_request="")
-    assert order.location_request is None and order.location_status is None
+    assert order.location_request is None and order.location_status is None and order.location == ACE
     assert orders.location_text(settings, order) == ACE
 
 
@@ -120,4 +123,4 @@ def test_baker_decides_through_propose_then_confirm(session, customer):
     conversations.record_inbound(session, baker, "yes")
     result = actions.confirm(session, conv, "baker agent")
     assert result["location_status"] == "approved"
-    assert order.custom_location == PARK
+    assert order.location == PARK

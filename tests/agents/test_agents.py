@@ -626,13 +626,14 @@ def test_customer_requests_a_pickup_place_and_the_baker_approves_it(fresh_db, mo
     use(monkeypatch, [[tool("confirm_pending_action")], [text("Done.")]])
     router.handle_admin("yes")
     with db.session_scope() as s:
-        assert s.scalars(select(Order)).one().custom_location == "Roswell Area Park"
+        assert s.scalars(select(Order)).one().location == "Roswell Area Park"
         assert "approved pickup at Roswell Area Park" in messages_of(s, NEW)[-1][1]
 
 
 def test_welcome_text_names_the_pickup_location(settings):
     from juniper.agents import customer as customer_agent
 
-    assert "Pickup is at Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076." in (
-        customer_agent.welcome_text(settings, "Ana Lee")
+    assert (
+        "Pickup is at Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076. Custom pickup locations are available upon request."
+        in (customer_agent.welcome_text(settings, "Ana Lee"))
     )

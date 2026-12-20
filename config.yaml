@@ -104,7 +104,7 @@ messages:
     {business_name}: the baker approved pickup at {requested_location} for order {ref}, {pickup}. {note_line}
   location_declined_text: >-
     {business_name}: sorry, the baker can't do pickup at {requested_location} for order {ref}.
-    Pickup stays at {default_location}, {pickup}. {note_line}
+    Pickup stays at {location}, {pickup}. {note_line}
   confirmation_email_subject: "{business_name} order {ref} {action}"
   confirmation_email_body: |
     Hi {name},

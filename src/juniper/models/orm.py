@@ -138,8 +138,11 @@ class Order(Base):
     # The time the customer said they would come, inside the window. Null on older orders.
     pickup_time: Mapped[time | None] = mapped_column(Time)
     notes: Mapped[str | None] = mapped_column(Text)
-    # A pickup place the customer asked for instead of the usual one (config.yaml business.pickup_location),
-    # and the baker's answer. The order is picked up at the usual place unless the status is approved.
+    # Where the order is picked up: the usual place (config.yaml business.pickup_location) unless the baker
+    # set or approved another one. Null only on rows from before this column, which are filled in on startup.
+    location: Mapped[str | None] = mapped_column(Text)
+    # A pickup place the customer asked for instead, and the baker's answer. location changes to it only
+    # once the baker approves.
     location_request: Mapped[str | None] = mapped_column(Text)
     location_status: Mapped[LocationStatus | None] = mapped_column(_enum(LocationStatus))
     status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus), default=OrderStatus.CREATED, index=True)
@@ -162,13 +165,6 @@ class Order(Base):
     @property
     def location_pending(self) -> bool:
         return self.location_status == LocationStatus.pending and bool(self.location_request)
-
-    @property
-    def custom_location(self) -> str | None:
-        """The approved custom pickup place, or None when the order uses the usual location."""
-        if self.location_status == LocationStatus.approved and self.location_request:
-            return self.location_request
-        return None
 
 
 class OrderItem(Base):

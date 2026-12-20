@@ -122,7 +122,7 @@ def welcome_text(settings, name: str | None, now=None) -> str:
         lines.append(line)
     lines.append("")
     if settings.pickup_location:
-        lines.append(f"Pickup is at {settings.pickup_location}.")
+        lines.append(f"Pickup is at {settings.pickup_location}. Custom pickup locations are available upon request.")
     lines.append("Pickup hours:")
     lines.extend(f"- {line}" for line in rules.availability_lines(settings))
     closed = [

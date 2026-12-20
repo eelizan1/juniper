@@ -26,9 +26,10 @@ right away, at the usual location, and:
 - the customer gets a text with her answer (and an optional note). Declined orders stay at the
   usual location.
 
-Orders the baker enters or changes herself can name any place, with no approval step. The answer is
-stored on the order (`location_request`, `location_status`), so the Orders tab and the assistant
-always show where each order is picked up.
+Orders the baker enters or changes herself can name any place, with no approval step. Each order
+stores where it is picked up in `orders.location` (the usual location unless she set or approved
+another), plus the customer's request in `location_request` and her answer in `location_status`.
+Orders from before the column existed are filled in with the usual location on startup.
 
 ## Pickup availability is edited by the baker
 

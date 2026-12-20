@@ -195,10 +195,11 @@ def window_label(key: str | None) -> str:
 
 
 def location_cell(order) -> str:
-    """The Location column: blank for the usual place, else the custom place and the request's state."""
-    if not order.location_request or order.location_status is None:
-        return ""
-    return f"{order.location_request} ({order.location_status.value})"
+    """The Location column: where the order is picked up, plus a request still waiting for the baker."""
+    place = orders.location_text(settings, order)
+    if order.location_pending:
+        place += f" (requested: {order.location_request})"
+    return place
 
 
 def flash(kind: str, text: str) -> None:
