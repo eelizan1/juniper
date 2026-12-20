@@ -67,6 +67,9 @@ class Settings:
     payment_method_labels: dict[str, str] = field(default_factory=dict)
     # Where order emails for the baker go. Blank turns them off.
     baker_email: str = ""
+    # Juniper's texting number and the baker's number, shown in the web app's sidebar (E.164).
+    juniper_phone: str = ""
+    baker_display_phone: str = ""
     # Fixed reply when a customer's text is not about bread or orders.
     off_topic_reply: str = ""
     templates: dict[str, str] = field(default_factory=dict)
@@ -207,6 +210,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
 
     orders = raw["orders"]
     location = business.get("pickup_location") or {}
+    numbers = business.get("phone_numbers") or {}
     if isinstance(location, str):  # a single line is fine too
         location = {"address": location}
     return Settings(
@@ -227,12 +231,20 @@ def load_settings(path: str | Path | None = None) -> Settings:
         allow_customizations=bool(orders.get("allow_customizations", True)),
         confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
         baker_email=str(business.get("baker_email") or "").strip(),
+        juniper_phone=_display_phone(numbers.get("juniper")),
+        baker_display_phone=_display_phone(numbers.get("baker")),
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
         closed_dates=_parse_closed_dates(raw.get("closed_dates")),
         pickup_location_name=str(location.get("name") or "").strip(),
         pickup_location_address=" ".join(str(location.get("address") or "").split()),
     )
+
+
+def _display_phone(value) -> str:
+    """A phone number from config.yaml in E.164, or blank when none is set."""
+    value = str(value or "").strip()
+    return normalize_phone(value) if value else ""
 
 
 def _parse_closed_dates(entries) -> dict[date, str]:

@@ -24,6 +24,11 @@ business:
     Text this number when you arrive.
   # Order emails for the baker (new, changed and cancelled orders) go here. Blank turns them off.
   baker_email: junipersourdough@gmail.com
+  # Shown in the web app's sidebar. Display only: texts still go to TWILIO_PHONE_NUMBER, and who gets
+  # the baker assistant is still decided by JUNIPER_BAKER_PHONE.
+  phone_numbers:
+    juniper: "+18043153377"
+    baker: "+16785174706"
   payment_instructions: >-
     Pay at pickup by cash or Venmo (@Still_Jenna).
 

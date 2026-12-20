@@ -33,7 +33,7 @@ from juniper.models.database import reset_database, session_scope
 from juniper.services import availability, conversations, orders, router, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
-from juniper.utils.phone import normalize_phone
+from juniper.utils.phone import format_phone, normalize_phone
 
 secrets = get_secrets()
 with session_scope() as _s:
@@ -248,7 +248,10 @@ with st.sidebar:
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
         st.warning("ANTHROPIC_API_KEY is not set. Chat replies will fail and hand off to the baker.")
     st.caption(f"Model: {secrets.model}, effort {secrets.effort}")
-    st.caption(f"Baker phone: {secrets.baker_phone}")
+    if settings.juniper_phone:
+        st.caption(f"Juniper number: {format_phone(settings.juniper_phone)}")
+    if settings.baker_display_phone:
+        st.caption(f"Baker number: {format_phone(settings.baker_display_phone)}")
     if st.button("Log out"):
         st.session_state.authed = False
         st.session_state.logged_out = True
