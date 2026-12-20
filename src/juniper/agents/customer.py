@@ -44,8 +44,8 @@ asked for a specific order in that message, go ahead and propose it.
 (items, total, pickup day and window), and ask the customer to confirm. Only after the customer replies \
 yes in a new message, call confirm_pending_action. If they want something different, propose again. \
 If they say no, call discard_pending_action.
-- After an order is confirmed, a confirmation text and email go out automatically. Do not repeat the full \
-summary; a short friendly line is enough.
+- When confirm_pending_action succeeds, the confirmation text with the order details is the whole reply \
+the customer gets: the app sends it automatically and does not send your text. Do not write anything after it.
 - Customers can change or cancel only before the change deadline. After that, offer to pass the request \
 to the baker with handoff_to_baker.
 - If a tool error explains a rule (for example a date is too soon), explain it simply and offer the \
@@ -416,11 +416,20 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
     )
     history = history_to_messages(conversations.recent_messages(session, conv))
     reply = run_agent(system, history, build_tools(session, conv))
-    if any(t.startswith(f"{OFF_TOPIC_TOOL}(") for t in reply.tools_used) and not conv.handoff:
+    if confirmation_was_texted(settings, reply):
+        # The automatic confirmation text already told the customer everything: send nothing more.
+        reply.text = ""
+    elif any(t.startswith(f"{OFF_TOPIC_TOOL}(") for t in reply.tools_used) and not conv.handoff:
         reply.text = settings.off_topic_reply
     elif not had_details:
         reply.text = onboarding_reply(settings, conv, customer, reply, first_contact)
     return reply
+
+
+def confirmation_was_texted(settings, reply: AgentReply) -> bool:
+    """True when this turn placed, changed or cancelled an order and the customer was texted about it."""
+    confirmed = any(t == "confirm_pending_action()" for t in reply.tools_used)
+    return confirmed and "text" in settings.confirmation_channels
 
 
 def onboarding_reply(settings, conv: Conversation, customer, reply: AgentReply, first_contact: bool) -> str:

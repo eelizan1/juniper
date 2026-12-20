@@ -71,7 +71,15 @@ def test_order_needs_a_second_message_to_confirm(fresh_db, monkeypatch):
         assert any(t.startswith("propose_order(") for t in last.tools_used)
 
     reply = router.handle_inbound(PHONE, "yes please")
-    assert reply == "Done, see you Wednesday!"
+    # The automatic confirmation text is the only reply: the model's extra line is not sent.
+    assert reply is None
+    with db.session_scope() as s:
+        after_yes = messages_of(s, PHONE)
+        after_yes = after_yes[after_yes.index(("inbound", "yes please")) + 1 :]
+        assert len(after_yes) == 1
+        direction, body = after_yes[0]
+        assert direction == "outbound" and "confirmed" in body and "2 x White Sandwich Loaf" in body
+        assert "Done, see you" not in body
     with db.session_scope() as s:
         orders = s.scalars(select(Order)).all()
         assert len(orders) == 1 and str(orders[0].total) == "20.00"
