@@ -15,7 +15,8 @@ conversations, and plain Python code decides every price, total, pickup window, 
 ## Features
 
 For customers
-- Order by text, with no app or account. First-time customers give their name and email once.
+- Order by text, with no app or account. First-time customers give their name once (and their email
+  too when customer emails are on).
 - Ask about the menu, prices, pickup days and availability.
 - Place, look up, change or cancel an order. Juniper reads back a summary and waits for a yes.
 - Only valid pickup slots are offered, at least 48 hours ahead, never the same day. If a date is
@@ -68,14 +69,14 @@ You can also text Juniper from the terminal with `juniper chat +15551234567`. Se
 In the Text simulator tab, choose who is texting.
 
 As a new customer:
-1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name and email.
-   Send them, and Juniper replies with the menu, prices and heat options, the nearest open pickup dates
+1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name.
+   Send it, and Juniper replies with the menu, prices and heat options, the nearest open pickup dates
    with their order-by times, and asks what you would like. These onboarding texts are written by code
    (`welcome_text` and `ask_details_text` in `agents/customer.py`), so they are the same in the simulator
    and over real SMS.
 2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates.
-3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the email
-   appears under "Emails sent", and the baker gets a text.
+3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the baker's
+   order email appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
 6. Ask for something out of scope, such as a wedding cake. Juniper hands the chat to the baker.

@@ -71,6 +71,11 @@ class Settings:
     welcome_pickup_options: int = 3
     templates: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def customer_email_required(self) -> bool:
+        """New customers are asked for an email only when they get confirmations by email."""
+        return "email" in self.confirmation_channels
+
     def active_menu(self) -> list[MenuItem]:
         return [m for m in self.menu.values() if m.active]
 

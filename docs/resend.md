@@ -10,7 +10,9 @@ Juniper records every email in the `email_outbox` table (the "Emails sent" tab).
   her order texts. The email has the customer's name, phone and email, the items, total, pickup
   and notes. Leave `baker_email` blank to turn these off.
 - **Customers** only when `orders.confirmation_channels` includes `email`. It is `[text]` for now,
-  so customers get their confirmation by text only.
+  so customers get their confirmation by text only, and new customers are asked for their full
+  name only. Adding `email` back also brings back the email question during onboarding (update
+  `business.greeting` to ask for it too).
 
 The wording is in `config.yaml` under `messages` (`baker_email_subject`, `baker_email_body`).
 

@@ -39,6 +39,16 @@ def session(fresh_db):
         yield s
 
 
+@pytest.fixture
+def customer_emails_on():
+    """Turn customer confirmation emails on (and with them the email onboarding question) for one test."""
+    s = get_settings()
+    before = s.confirmation_channels
+    object.__setattr__(s, "confirmation_channels", ("text", "email"))  # Settings is frozen
+    yield s
+    object.__setattr__(s, "confirmation_channels", before)
+
+
 @pytest.fixture(autouse=True)
 def simulated_sms():
     """Never send a real text or email from a test, whatever a local .env sets."""

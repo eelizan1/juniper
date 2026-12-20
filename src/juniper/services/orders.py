@@ -271,7 +271,7 @@ def create_order(
 ) -> Order:
     settings = get_settings()
     if source == OrderSource.text and not customer.has_details:
-        raise RuleError("We need the customer's full name and email before the first order.")
+        raise RuleError(f"We need the customer's {details_wanted(get_settings())} before the first order.")
     if notes and not settings.allow_customizations:
         notes = None
     quote = quote_order(session, items, pickup_date, enforce_schedule=enforce_schedule)
@@ -439,6 +439,11 @@ def bake_summary(session: Session, start: date, end: date) -> list[dict]:
 
 
 # ---------------------------------------------------------------- notifications
+
+
+def details_wanted(settings: Settings) -> str:
+    """What a new customer is asked for before their first order."""
+    return "full name and email" if settings.customer_email_required else "full name"
 
 
 def describe_items(order: Order) -> str:

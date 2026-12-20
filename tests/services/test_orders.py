@@ -17,8 +17,26 @@ MON = date(2026, 12, 14)
 BAKER_EMAIL = "junipersourdough@gmail.com"
 
 
-def test_first_order_requires_name_and_email(session):
+def test_first_order_requires_name(session):
     c = orders.get_or_create_customer(session, "+15559990000")
+    with pytest.raises(RuleError, match="full name before"):
+        orders.create_order(session, c, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent")
+
+
+def test_name_alone_is_enough_while_customer_emails_are_off(session):
+    c = orders.get_or_create_customer(session, "+15559990000")
+    orders.update_customer_details(session, c, "customer agent", name="Bo Diaz")
+    order = orders.create_order(
+        session, c, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent"
+    )
+    assert order.id is not None
+    (email,) = session.scalars(select(EmailOutbox)).all()
+    assert email.to_address == BAKER_EMAIL and "Email: none" in email.body
+
+
+def test_first_order_requires_name_and_email_when_customer_emails_are_on(session, customer_emails_on):
+    c = orders.get_or_create_customer(session, "+15559990000")
+    orders.update_customer_details(session, c, "customer agent", name="Bo Diaz")
     with pytest.raises(RuleError, match="name and email"):
         orders.create_order(session, c, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent")
 

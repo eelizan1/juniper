@@ -5,9 +5,11 @@
 business:
   name: Juniper Sourdough
   timezone: America/New_York
+  # First reply to a new customer. Asks for the full name only while customer emails are off
+  # (orders.confirmation_channels); ask for an email too if you turn them back on.
   greeting: >-
     Hi, this is Juniper Sourdough! We bake small-batch sourdough for pickup.
-    Before we get started, could you tell me your full name and email address?
+    Before we get started, could you tell me your full name?
   # Sent instead of an AI answer when a customer's text is not about bread or orders.
   off_topic_reply: >-
     Sorry, I can only help with bread orders here: our menu, pickup times, and placing,
