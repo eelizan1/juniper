@@ -119,7 +119,7 @@ def welcome_text(settings, name: str | None, now=None) -> str:
     lines.append("")
     lines.append(
         "What would you like to order, and what date and time would you like to pick it up? "
-        f"Also, how would you like to pay at pickup: {_or_list([m.title() for m in settings.payment_methods])}?"
+        f"Also, how would you like to pay at pickup: {_or_list([_capitalize(settings.payment_label(m)) for m in settings.payment_methods])}?"
     )
     return "\n".join(lines)
 
@@ -137,6 +137,10 @@ def ask_details_text(settings, customer, first_contact: bool) -> str:
     if customer.email and not customer.name:
         return "Thanks! And what is your full name?"
     return "Before we get started, could you tell me your full name and email address?"
+
+
+def _capitalize(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _or_list(values) -> str:

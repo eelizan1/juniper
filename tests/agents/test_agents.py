@@ -263,7 +263,7 @@ def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     assert "at least 48 hours before your pickup window starts, no same-day orders" in reply
     assert "December" not in reply
     assert "what date and time would you like to pick it up?" in reply
-    assert reply.endswith("how would you like to pay at pickup: Cash or Venmo?")
+    assert reply.endswith("how would you like to pay at pickup: Cash or Venmo (@Still_Jenna)?")
 
 
 def test_rejected_email_keeps_the_model_explanation(fresh_db, monkeypatch):
@@ -390,7 +390,27 @@ def test_order_records_pickup_time_and_payment_method(fresh_db, monkeypatch):
         order = s.scalars(select(Order)).one()
         assert order.payment_method == "venmo"
         assert order.pickup_time.strftime("%H:%M") == "15:00"
-        assert "Pickup Wednesday, December 16 at 3 pm" in messages_of(s, NEW)[-1][1]
+        confirmation = messages_of(s, NEW)[-1][1]
+        assert "Pickup Wednesday, December 16 at 3 pm" in confirmation
+        assert confirmation.endswith("Pay at pickup by Venmo (@Still_Jenna).")
+
+
+def test_cash_order_confirmation_only_mentions_cash(fresh_db, monkeypatch):
+    ready_customer()
+    use(
+        monkeypatch,
+        [
+            [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="16:00", payment_method="cash")],
+            [text("Shall I place it?")],
+        ],
+    )
+    router.handle_inbound(NEW, "2 white loaves wed dec 16 at 4pm, cash")
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("ignored")]])
+    router.handle_inbound(NEW, "yes")
+    with db.session_scope() as s:
+        confirmation = messages_of(s, NEW)[-1][1]
+        assert confirmation.endswith("Pay at pickup by cash.")
+        assert "Venmo" not in confirmation
 
 
 def test_new_customer_order_in_first_message_keeps_the_model_question(fresh_db, monkeypatch):

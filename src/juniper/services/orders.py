@@ -487,7 +487,7 @@ def _template_values(settings: Settings, order: Order, action: str) -> dict:
         ),
         "total": formatting.format_money(order.total),
         "pickup": pickup_text(settings, order.pickup_date, window.label if window else None, order.pickup_time),
-        "payment_line": settings.payment_instructions,
+        "payment_line": settings.payment_line(order.payment_method),
         "location_line": settings.pickup_location_note,
         "notes": order.notes or "",
     }

@@ -72,6 +72,10 @@ orders:
   # order emails go to the baker (business.baker_email) instead.
   confirmation_channels: [text]
   payment_methods: [cash, venmo]
+  # How each payment method is written in texts. Methods not listed are shown by name.
+  payment_method_labels:
+    cash: cash
+    venmo: Venmo (@Still_Jenna)
   allow_customizations: true
 
 # Message templates. Placeholders in braces are filled in by code.

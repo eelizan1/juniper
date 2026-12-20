@@ -63,6 +63,8 @@ class Settings:
     payment_methods: tuple[str, ...]
     allow_customizations: bool
     confirmation_channels: tuple[str, ...] = field(default=("text", "email"))
+    # How each payment method is written in texts, for example venmo -> "Venmo (@handle)".
+    payment_method_labels: dict[str, str] = field(default_factory=dict)
     # Where order emails for the baker go. Blank turns them off.
     baker_email: str = ""
     # Fixed reply when a customer's text is not about bread or orders.
@@ -73,6 +75,15 @@ class Settings:
     def customer_email_required(self) -> bool:
         """New customers are asked for an email only when they get confirmations by email."""
         return "email" in self.confirmation_channels
+
+    def payment_label(self, method: str) -> str:
+        return self.payment_method_labels.get(method, method)
+
+    def payment_line(self, method: str | None) -> str:
+        """The payment sentence for a text: only the chosen method when there is one."""
+        if method:
+            return f"Pay at pickup by {self.payment_label(method)}."
+        return self.payment_instructions
 
     def active_menu(self) -> list[MenuItem]:
         return [m for m in self.menu.values() if m.active]
@@ -176,6 +187,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         weekly_loaf_limit=orders.get("weekly_loaf_limit"),
         max_items_per_order=orders.get("max_items_per_order"),
         payment_methods=tuple(orders.get("payment_methods", ["cash"])),
+        payment_method_labels={str(k): str(v) for k, v in (orders.get("payment_method_labels") or {}).items()},
         allow_customizations=bool(orders.get("allow_customizations", True)),
         confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
         baker_email=str(business.get("baker_email") or "").strip(),
