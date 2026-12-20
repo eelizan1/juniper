@@ -238,8 +238,12 @@ with st.sidebar:
 
 show_flash()
 
+# The key gives the tabs a stable identity across reruns. Without it, a rerun that changes what a tab
+# shows (picking "New customer number" in the simulator adds a phone field) sent the page back to the
+# first tab.
 tab_assistant, tab_chat, tab_orders, tab_calendar, tab_convos, tab_email, tab_audit = st.tabs(
-    ["Admin assistant", "Text simulator", "Orders", "Calendar", "Conversations", "Emails sent", "Audit log"]
+    ["Admin assistant", "Text simulator", "Orders", "Calendar", "Conversations", "Emails sent", "Audit log"],
+    key="main_tabs",
 )
 
 # ---------------------------------------------------------------- admin assistant
