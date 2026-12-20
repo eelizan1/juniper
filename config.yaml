@@ -42,6 +42,11 @@ menu:
     description: Sourdough swirled with house chilli oil, green onion and sharp cheddar.
     variants: [Mild, Medium, Hot]
 
+# Pickup availability: pickup_windows, pickup_schedule, closed_dates and orders.order_cutoff_hours.
+# These are only the starting values. The first time the app runs on a database they are copied into
+# it, and from then on the baker changes them by texting the assistant ("closed Dec 25", "Mondays 1 to
+# 6 pm", "make the notice 72 hours"). Editing them here later does nothing until you run
+# `juniper reset-availability`, which replaces the baker's changes with this file's values.
 pickup_windows:
   afternoon:
     start: "12:00"
@@ -59,6 +64,9 @@ pickup_schedule:
   wednesday: afternoon
   thursday: evening
   friday: evening
+
+# One-off days with no pickup. Each entry: {date: YYYY-MM-DD, note: optional reason}.
+closed_dates: []
 
 orders:
   fulfillment_methods: [pickup]

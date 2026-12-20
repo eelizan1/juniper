@@ -21,7 +21,7 @@ from juniper.agents.base import (
 from juniper.agents.customer import _item_text, _menu, order_view, pickup_options
 from juniper.config import get_settings
 from juniper.models import Conversation, OrderStatus, PaymentStatus
-from juniper.services import actions, conversations, orders, rules
+from juniper.services import actions, availability, conversations, orders, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
 from juniper.utils.phone import normalize_phone
@@ -30,7 +30,8 @@ ACTOR = "baker agent"
 
 SYSTEM_PROMPT = """You are Juniper, the back-office assistant for {business_name}. You are texting with the baker, \
 who owns the business. She uses you to check orders, move orders through their statuses, record payments \
-at pickup, enter orders by hand (walk-ups, markets, phone calls), message customers, and see what to bake.
+at pickup, enter orders by hand (walk-ups, markets, phone calls), message customers, see what to bake, \
+and set when customers can pick up.
 
 How you write: SMS. Short and scannable, plain text, no markdown, no emojis. Lists are fine as short lines. \
 Answer what she asked and stop: no unrequested corrections, caveats or commentary.
@@ -49,6 +50,10 @@ with list_orders and ask if it is ambiguous.
 - Messages to customers are sent from the Juniper number. Draft them in a friendly voice and confirm the text first.
 - A manual order needs a payment method (how the customer pays or will pay). If she did not say, ask \
 before proposing it. A pickup time is optional; record it when she gives one.
+- Pickup availability (weekly hours, closed dates, order notice) is hers to change. Use get_availability \
+to see it and the propose_ tools to change it, one day or date per proposal. Changes apply to the very \
+next customer text. They never move existing orders: if a proposal says orders are booked on that day, \
+include that in the read-back so she can decide whether to message those customers.
 - If a tool fails unexpectedly, tell her plainly what failed.
 
 {history_note}
@@ -238,6 +243,58 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             "meaning": "Juniper stays quiet in that chat" if on else "Juniper answers that customer again",
         }
 
+    def get_availability() -> dict:
+        return availability.describe(availability.load(session), clock.now(), settings)
+
+    def _booked_note(found) -> str:
+        if not found:
+            return ""
+        refs = ", ".join(f"{o.ref} ({formatting.format_date(o.pickup_date)})" for o in found[:5])
+        more = f" and {len(found) - 5} more" if len(found) > 5 else ""
+        return f" Already booked then, and not moved by this: {refs}{more}."
+
+    def propose_weekly_hours(day: str, closed: bool = False, start: str | None = None, end: str | None = None) -> dict:
+        weekday = availability.parse_weekday(day)
+        name = availability.DAY_NAMES[weekday]
+        current = availability.load(session)
+        today = rules.local_today(settings, clock.now())
+        if closed:
+            payload = {"edit": "close_weekday", "weekday": weekday}
+            availability.close_weekday(current, weekday)
+            summary = f"Stop pickup on {name}s."
+        else:
+            if not start or not end:
+                raise RuleError("Give the start and end time (24-hour HH:MM), or closed=true.")
+            updated = availability.set_day_hours(current, weekday, start, end)
+            payload = {"edit": "day_hours", "weekday": weekday, "start": start, "end": end}
+            summary = f"Set {name} pickup hours to {updated.windows[updated.schedule[weekday]].label}."
+        summary += _booked_note(availability.open_orders_on(session, today, weekday=weekday))
+        return actions.propose(session, conv, "availability", payload, summary)
+
+    def propose_closed_date(date: str, note: str | None = None, reopen: bool = False) -> dict:
+        day = parse_date(date)
+        current = availability.load(session)
+        today = rules.local_today(settings, clock.now())
+        label = formatting.format_date(day)
+        if reopen:
+            availability.reopen_date(current, day)
+            payload = {"edit": "reopen_date", "date": day.isoformat()}
+            summary = f"Reopen {label} for pickup."
+        else:
+            if day < today:
+                raise RuleError(f"{label} is in the past.")
+            payload = {"edit": "close_date", "date": day.isoformat(), "note": (note or "").strip()}
+            summary = (
+                f"Close {label}" + (f" ({note.strip()})" if note and note.strip() else "") + ": no pickup that day."
+            )
+            summary += _booked_note(availability.open_orders_on(session, today, day=day))
+        return actions.propose(session, conv, "availability", payload, summary)
+
+    def propose_order_notice(hours: int) -> dict:
+        availability.set_notice(availability.load(session), hours)
+        summary = f"Change the order notice from {settings.order_cutoff_hours} to {int(hours)} hours before the pickup window starts."
+        return actions.propose(session, conv, "availability", {"edit": "notice", "hours": int(hours)}, summary)
+
     def confirm_pending_action() -> dict:
         return actions.confirm(session, conv, ACTOR)
 
@@ -342,6 +399,42 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             {"phone": {"type": "string"}, "on": {"type": "boolean"}},
             set_customer_handoff,
             ["phone", "on"],
+        ),
+        Tool(
+            "get_availability",
+            "Current pickup hours for each weekday, upcoming closed dates and the order notice period.",
+            {},
+            get_availability,
+        ),
+        Tool(
+            "propose_weekly_hours",
+            "Propose new regular pickup hours for one weekday, or closed=true to stop pickup on that weekday.",
+            {
+                "day": {"type": "string", "enum": [d.lower() for d in availability.DAY_NAMES]},
+                "closed": {"type": "boolean"},
+                "start": {"type": "string", "description": "24-hour HH:MM, for example 12:00"},
+                "end": {"type": "string", "description": "24-hour HH:MM, for example 17:00"},
+            },
+            propose_weekly_hours,
+            ["day"],
+        ),
+        Tool(
+            "propose_closed_date",
+            "Propose closing one date (holiday, time off), or reopen=true to undo a closed date.",
+            {
+                "date": {"type": "string", "description": "YYYY-MM-DD"},
+                "note": {"type": "string", "description": "Optional reason customers see, for example Christmas"},
+                "reopen": {"type": "boolean"},
+            },
+            propose_closed_date,
+            ["date"],
+        ),
+        Tool(
+            "propose_order_notice",
+            "Propose how many hours before the pickup window starts customers must order, change or cancel.",
+            {"hours": {"type": "integer", "minimum": 0, "maximum": availability.MAX_NOTICE_HOURS}},
+            propose_order_notice,
+            ["hours"],
         ),
         Tool(
             "confirm_pending_action",

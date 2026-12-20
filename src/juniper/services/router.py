@@ -15,7 +15,7 @@ from juniper.agents import customer as customer_agent
 from juniper.agents.base import AgentUnavailable
 from juniper.models import ConversationRole, Direction
 from juniper.models.database import session_scope
-from juniper.services import conversations, orders
+from juniper.services import availability, conversations, orders
 from juniper.utils.phone import normalize_phone
 
 log = logging.getLogger("juniper.router")
@@ -45,6 +45,7 @@ def handle_inbound(phone: str, body: str) -> str | None:
     error: Exception | None = None
     try:
         with session_scope() as session:
+            availability.refresh(session)  # pick up hour changes made since the last turn, from any process
             conv = conversations.get_or_create_conversation(session, phone)
             agent = baker_agent if role == ConversationRole.baker else customer_agent
             result = agent.respond(session, conv)
@@ -89,6 +90,7 @@ def handle_admin(body: str) -> str | None:
     error: Exception | None = None
     try:
         with session_scope() as session:
+            availability.refresh(session)
             conv = conversations.get_or_create_admin_conversation(session)
             result = baker_agent.respond(session, conv)
             if result.text:

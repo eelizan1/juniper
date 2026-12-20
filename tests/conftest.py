@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from juniper.config import get_settings
+from juniper.config import get_settings, use_availability
 from juniper.models import database as db
 from juniper.services import messaging, orders
 from juniper.utils import clock
@@ -54,6 +54,14 @@ def simulated_sms():
     """Never send a real text or email from a test, whatever a local .env sets."""
     messaging.set_transports(sms=messaging.SimulatorSmsTransport(), email=messaging.OutboxEmailTransport())
     yield
+
+
+@pytest.fixture(autouse=True)
+def config_availability():
+    """Start every test on config.yaml's pickup hours, whatever an earlier test saved."""
+    use_availability(None)
+    yield
+    use_availability(None)
 
 
 @pytest.fixture(autouse=True)

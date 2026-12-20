@@ -22,7 +22,14 @@ class RuleError(ValueError):
 # ---------------------------------------------------------------- pickup dates
 
 
+def closed_note(settings: Settings, day: date) -> str | None:
+    """Why a normally open day is closed ("" when no note was given), or None when it is not closed."""
+    return settings.closed_dates.get(day)
+
+
 def window_for_date(settings: Settings, day: date) -> PickupWindow | None:
+    if day in settings.closed_dates:
+        return None
     key = settings.schedule.get(day.weekday())
     return settings.windows[key] if key else None
 
@@ -54,6 +61,10 @@ class PickupCheck:
 def check_pickup_date(settings: Settings, day: date, now: datetime) -> PickupCheck:
     window = window_for_date(settings, day)
     if window is None:
+        note = closed_note(settings, day)
+        if note is not None:
+            why = f" ({note})" if note else ""
+            return PickupCheck(False, f"We are closed on {format_date(day)}{why}, so there is no pickup that day.")
         days = ", ".join(_day_names(settings))
         return PickupCheck(False, f"{format_date(day)} is not a pickup day. Pickup days are {days}.")
     today = local_today(settings, now)
@@ -107,6 +118,13 @@ def availability_lines(settings: Settings) -> list[str]:
         joined = day_names[0] if len(day_names) == 1 else ", ".join(day_names[:-1]) + " and " + day_names[-1]
         lines.append(f"{joined}, {settings.windows[key].label}")
     return lines
+
+
+def upcoming_closed_dates(settings: Settings, now: datetime, days: int = 60) -> list[tuple[date, str]]:
+    """Closed dates from today through the next `days` days, soonest first."""
+    today = local_today(settings, now)
+    last = today + timedelta(days=days)
+    return sorted((d, note) for d, note in settings.closed_dates.items() if today <= d <= last)
 
 
 def next_pickup_dates(settings: Settings, now: datetime, count: int = 5, start: date | None = None) -> list[date]:

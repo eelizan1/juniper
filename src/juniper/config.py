@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
-from datetime import time
+from dataclasses import dataclass, field, replace
+from datetime import date, time
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -70,6 +70,8 @@ class Settings:
     # Fixed reply when a customer's text is not about bread or orders.
     off_topic_reply: str = ""
     templates: dict[str, str] = field(default_factory=dict)
+    # One-off days with no pickup (holidays, time off), with an optional note such as "Christmas".
+    closed_dates: dict[date, str] = field(default_factory=dict)
 
     @property
     def customer_email_required(self) -> bool:
@@ -87,6 +89,29 @@ class Settings:
 
     def active_menu(self) -> list[MenuItem]:
         return [m for m in self.menu.values() if m.active]
+
+
+@dataclass(frozen=True)
+class Availability:
+    """When customers can pick up: the part of Settings the baker can change from the assistant.
+
+    config.yaml holds the defaults. The live values are stored in the database (see
+    juniper.services.availability) so a change survives a redeploy.
+    """
+
+    windows: dict[str, PickupWindow]
+    schedule: dict[int, str]  # weekday number (Monday=0) -> window key
+    order_cutoff_hours: int
+    closed_dates: dict[date, str] = field(default_factory=dict)
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Availability:
+        return cls(
+            windows=dict(settings.windows),
+            schedule=dict(settings.schedule),
+            order_cutoff_hours=settings.order_cutoff_hours,
+            closed_dates=dict(settings.closed_dates),
+        )
 
 
 DEFAULT_EMAIL_FROM = "Juniper Sourdough <onboarding@resend.dev>"
@@ -193,7 +218,21 @@ def load_settings(path: str | Path | None = None) -> Settings:
         baker_email=str(business.get("baker_email") or "").strip(),
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
+        closed_dates=_parse_closed_dates(raw.get("closed_dates")),
     )
+
+
+def _parse_closed_dates(entries) -> dict[date, str]:
+    """closed_dates entries: a date, or a mapping with date and an optional note."""
+    found: dict[date, str] = {}
+    for entry in entries or []:
+        if isinstance(entry, dict):
+            value, note = entry.get("date"), str(entry.get("note") or "")
+        else:
+            value, note = entry, ""
+        day = value if isinstance(value, date) else date.fromisoformat(str(value))
+        found[day] = note
+    return found
 
 
 def _env(name: str, default: str) -> str:
@@ -233,8 +272,33 @@ def load_secrets() -> Secrets:
 
 
 @lru_cache(maxsize=1)
-def get_settings() -> Settings:
+def base_settings() -> Settings:
+    """Settings exactly as config.yaml has them."""
     return load_settings()
+
+
+# Settings with the live availability from the database laid over config.yaml. Set by
+# juniper.services.availability.refresh at the start of each turn; None means config.yaml as is.
+_live_settings: Settings | None = None
+
+
+def use_availability(availability: Availability | None) -> None:
+    """Make get_settings() return these pickup hours, closed dates and notice period (None: config.yaml's)."""
+    global _live_settings
+    if availability is None:
+        _live_settings = None
+        return
+    _live_settings = replace(
+        base_settings(),
+        windows=dict(availability.windows),
+        schedule=dict(availability.schedule),
+        order_cutoff_hours=availability.order_cutoff_hours,
+        closed_dates=dict(availability.closed_dates),
+    )
+
+
+def get_settings() -> Settings:
+    return _live_settings or base_settings()
 
 
 @lru_cache(maxsize=1)

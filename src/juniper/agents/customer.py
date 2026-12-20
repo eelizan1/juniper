@@ -114,6 +114,13 @@ def welcome_text(settings, name: str | None, now=None) -> str:
     lines.append("")
     lines.append("Pickup hours:")
     lines.extend(f"- {line}" for line in rules.availability_lines(settings))
+    closed = [
+        formatting.format_date(day) + (f" ({note})" if note else "")
+        for day, note in rules.upcoming_closed_dates(settings, now or clock.now(), days=30)
+        if day.weekday() in settings.schedule
+    ]
+    if closed:
+        lines.append("Closed " + _and_list(closed) + ".")
     notice = f"Please order at least {settings.order_cutoff_hours} hours before your pickup window starts"
     lines.append(notice + ("." if settings.same_day_orders else ", no same-day orders."))
     lines.append("")
@@ -141,6 +148,11 @@ def ask_details_text(settings, customer, first_contact: bool) -> str:
 
 def _capitalize(text: str) -> str:
     return text[:1].upper() + text[1:]
+
+
+def _and_list(values) -> str:
+    values = list(values)
+    return values[0] if len(values) == 1 else ", ".join(values[:-1]) + " and " + values[-1]
 
 
 def _or_list(values) -> str:

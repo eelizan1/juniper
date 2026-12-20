@@ -29,13 +29,15 @@ from juniper.models import (
     PaymentStatus,
 )
 from juniper.models.database import reset_database, session_scope
-from juniper.services import conversations, orders, router, rules
+from juniper.services import availability, conversations, orders, router, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
 from juniper.utils.phone import normalize_phone
 
-settings = get_settings()
 secrets = get_secrets()
+with session_scope() as _s:
+    availability.refresh(_s)  # pickup hours the baker set through the assistant
+settings = get_settings()
 
 st.set_page_config(page_title="Juniper", layout="wide")
 
@@ -605,6 +607,9 @@ with tab_calendar:
                     if window:
                         check = rules.check_pickup_date(settings, day, now)
                         st.caption(f"{window.label}. " + ("Open for orders" if check.ok else "Orders closed"))
+                    elif rules.closed_note(settings, day) is not None:
+                        note = rules.closed_note(settings, day)
+                        st.caption("Closed" + (f" ({note})" if note else ""))
                     else:
                         st.caption("No pickup")
                     if day in by_day:

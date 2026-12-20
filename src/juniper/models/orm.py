@@ -1,6 +1,7 @@
 """Database schema. Written for Postgres; runs on SQLite for the demo.
 
-Menu items and pickup windows live in config.yaml, not here. Orders copy the item
+Menu items live in config.yaml, not here. Pickup hours start in config.yaml and are then kept in
+the availability table so the baker can change them. Orders copy the item
 name and price at order time so history stays correct when the menu changes.
 """
 
@@ -202,6 +203,21 @@ class InboundSms(Base):
     message_sid: Mapped[str] = mapped_column(String(64), primary_key=True)
     from_phone: Mapped[str] = mapped_column(String(32))
     received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class AvailabilitySetting(Base):
+    """The live pickup hours, closed dates and order notice: one row, seeded from config.yaml.
+
+    Kept in the database, not a file, so a change the baker makes survives a redeploy.
+    See juniper.services.availability for the shape of data.
+    """
+
+    __tablename__ = "availability"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[dict] = mapped_column(JsonType)
+    updated_by: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now, onupdate=_now)
 
 
 class AuditLog(Base):

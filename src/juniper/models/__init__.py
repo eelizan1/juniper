@@ -2,6 +2,7 @@
 
 from juniper.models.orm import (  # noqa: F401
     AuditLog,
+    AvailabilitySetting,
     Base,
     Conversation,
     ConversationRole,

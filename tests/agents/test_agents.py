@@ -1,5 +1,7 @@
 """The agent loop and router, driven by a scripted fake Claude client (no API calls)."""
 
+import json
+from datetime import date
 from types import SimpleNamespace
 
 from sqlalchemy import select
@@ -461,3 +463,73 @@ def test_baker_manual_order_needs_a_payment_method(fresh_db, monkeypatch):
     with db.session_scope() as s:
         order = s.scalars(select(Order)).one()
         assert order.payment_method == "cash" and order.pickup_time.strftime("%H:%M") == "10:30"
+
+
+# ---------------------------------------------------------------- pickup availability
+
+
+def test_baker_closes_a_day_and_customers_see_it_on_the_next_text(fresh_db, monkeypatch):
+    from juniper.models import AvailabilitySetting
+
+    use(
+        monkeypatch,
+        [[tool("propose_closed_date", date="2026-12-25", note="Christmas")], [text("Close Dec 25?")]],
+    )
+    router.handle_admin("closed Dec 25 for Christmas")
+    with db.session_scope() as s:
+        pending = s.scalars(select(Conversation)).one().pending_action
+        assert pending["summary"] == "Close Friday, December 25 (Christmas): no pickup that day."
+        assert "2026-12-25" not in s.get(AvailabilitySetting, 1).data["closed_dates"]
+
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("Done.")]])
+    router.handle_admin("yes")
+    with db.session_scope() as s:
+        assert s.get(AvailabilitySetting, 1).data["closed_dates"] == {"2026-12-25": "Christmas"}
+
+    fake = use(
+        monkeypatch,
+        [[tool("get_pickup_options", start_date="2026-12-24")], [text("Next pickup is Dec 28.")]],
+    )
+    router.handle_inbound(PHONE, "can I get bread on the 25th?")
+    dates = [d["date"] for d in json.loads(fake.tool_results[0]["content"])["open_pickup_dates"]]
+    assert "2026-12-25" not in dates
+
+
+def test_baker_changes_weekly_hours_and_notice(fresh_db, monkeypatch):
+    from juniper.config import get_settings
+
+    use(monkeypatch, [[tool("propose_weekly_hours", day="monday", start="13:00", end="18:00")], [text("OK?")]])
+    router.handle_admin("Mondays 1 to 6 pm")
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("Done.")]])
+    router.handle_admin("yes")
+    use(monkeypatch, [[tool("propose_order_notice", hours=72)], [text("OK?")]])
+    router.handle_admin("make the notice 72 hours")
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("Done.")]])
+    router.handle_admin("yes")
+
+    fake = use(monkeypatch, [[tool("get_availability")], [text("Here you go.")]])
+    router.handle_admin("what are my hours?")
+    shown = json.loads(fake.tool_results[0]["content"])
+    assert shown["weekly_hours"][0] == "Monday: 1 pm to 6 pm"
+    assert shown["order_notice_hours"] == 72
+    assert get_settings().order_cutoff_hours == 72
+
+
+def test_closing_a_booked_weekday_names_the_orders_it_leaves_alone(fresh_db, monkeypatch):
+    from juniper.services import orders
+
+    with db.session_scope() as s:
+        c = orders.get_or_create_customer(s, PHONE)
+        orders.update_customer_details(s, c, "test", name="Ana Lee")
+        ref = orders.create_order(s, c, ORDER, date(2026, 12, 16), actor="test").ref
+
+    use(monkeypatch, [[tool("propose_weekly_hours", day="wednesday", closed=True)], [text("OK?")]])
+    router.handle_admin("no more Wednesday pickups")
+    from juniper.services import conversations
+
+    with db.session_scope() as s:
+        summary = conversations.get_admin_conversation(s).pending_action["summary"]
+    assert (
+        summary
+        == f"Stop pickup on Wednesdays. Already booked then, and not moved by this: {ref} (Wednesday, December 16)."
+    )
