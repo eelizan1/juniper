@@ -67,6 +67,10 @@ In the Text simulator tab, choose who is texting.
 
 As a new customer:
 1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name and email.
+   Send them, and Juniper replies with the menu, prices and heat options, the nearest open pickup dates
+   with their order-by times, and asks what you would like. These onboarding texts are written by code
+   (`welcome_text` and `ask_details_text` in `agents/customer.py`), so they are the same in the simulator
+   and over real SMS.
 2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates.
 3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the email
    appears under "Emails sent", and the baker gets a text.
