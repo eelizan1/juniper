@@ -224,6 +224,11 @@ def render_messages(phone: str) -> None:
 
 # ---------------------------------------------------------------- sidebar
 
+# Streamlit's sidebar already collapses, but its collapse arrow only shows while the mouse is over the
+# sidebar, so it is easy to miss. This keeps the arrow visible at all times. Once collapsed, the arrow to
+# open it again sits at the top left of the page.
+st.html('<style>[data-testid="stSidebarCollapseButton"] { visibility: visible !important; }</style>')
+
 with st.sidebar:
     st.header(settings.business_name)
     st.caption(f"Clock: {formatting.format_datetime(clock.now(), settings)}")
