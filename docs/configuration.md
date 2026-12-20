@@ -8,11 +8,11 @@
 | Pickup schedule | Monday and Wednesday 12 pm to 5 pm; Tuesday, Thursday and Friday 5 pm to 10 pm |
 | Order cutoff | 48 hours before the pickup window starts; no same-day orders |
 | Weekly loaf limit | Off. When set, caps total loaves across all orders in a Monday to Sunday week |
-| Payment | Cash, Venmo or Zelle, paid at pickup |
+| Payment | Cash or Venmo (@Still_Jenna), paid at pickup |
 | Time zone | America/New_York |
 | Message templates | Confirmation and cancellation texts and emails |
 
-The Venmo handle, Zelle contact and pickup location in `config.yaml` are placeholders.
+The pickup location in `config.yaml` is a placeholder.
 
 Environment variables (see `.env.example`):
 

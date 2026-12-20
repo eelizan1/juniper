@@ -16,3 +16,12 @@ def test_format_datetime(settings):
 
 def test_format_money():
     assert format_money(Decimal("1234.5")) == "$1,234.50"
+
+
+def test_sms_as_markdown_keeps_lines_and_literal_text():
+    from juniper.utils.formatting import sms_as_markdown
+
+    body = "Here is our menu:\n- White Sandwich Loaf $10.00\n- Garlic $15.00\n\n1. Pay at pickup"
+    assert sms_as_markdown(body) == (
+        "Here is our menu:  \n\\- White Sandwich Loaf \\$10.00  \n\\- Garlic \\$15.00  \n  \n1\\. Pay at pickup"
+    )

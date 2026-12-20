@@ -166,3 +166,29 @@ def test_email_validation():
     assert rules.check_email(" Ana@Example.com ") == "ana@example.com"
     with pytest.raises(RuleError):
         rules.check_email("not-an-email")
+
+
+def test_pickup_time_inside_window(settings):
+    from datetime import date, time
+
+    wed = date(2026, 12, 16)
+    rules.check_pickup_time(settings, wed, time(12, 0))
+    rules.check_pickup_time(settings, wed, time(17, 0))
+    with pytest.raises(rules.RuleError):
+        rules.check_pickup_time(settings, wed, time(11, 59))
+    with pytest.raises(rules.RuleError):
+        rules.check_pickup_time(settings, wed, time(17, 30))
+
+
+def test_parse_time():
+    assert rules.parse_time("15:00").hour == 15
+    assert rules.parse_time(None) is None
+    with pytest.raises(rules.RuleError):
+        rules.parse_time("3pm")
+
+
+def test_availability_lines(settings):
+    assert rules.availability_lines(settings) == [
+        "Monday and Wednesday, 12 pm to 5 pm",
+        "Tuesday, Thursday and Friday, 5 pm to 10 pm",
+    ]

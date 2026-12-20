@@ -49,7 +49,15 @@ def test_order_needs_a_second_message_to_confirm(fresh_db, monkeypatch):
         monkeypatch,
         [
             [tool("save_customer_details", name="Ana Lee", email="ana@example.com")],
-            [tool("propose_order", items=[{"item_key": "white_sandwich", "quantity": 2}], pickup_date="2026-12-16")],
+            [
+                tool(
+                    "propose_order",
+                    items=[{"item_key": "white_sandwich", "quantity": 2}],
+                    pickup_date="2026-12-16",
+                    pickup_time="15:00",
+                    payment_method="venmo",
+                )
+            ],
             # The model tries to skip the customer's yes: code must refuse.
             [tool("confirm_pending_action")],
             [text("That is 2 White Sandwich Loaves, $20.00, Wednesday 12 to 5 pm. Shall I place it?")],
@@ -234,7 +242,7 @@ def test_menu_follows_name_alone_while_emails_are_off(fresh_db, monkeypatch):
     assert reply == customer_agent.welcome_text(get_settings(), "Ana Lee")
 
 
-def test_menu_and_nearest_pickup_dates_follow_name_and_email(fresh_db, monkeypatch):
+def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     from juniper.agents import customer as customer_agent
     from juniper.config import get_settings
 
@@ -246,15 +254,16 @@ def test_menu_and_nearest_pickup_dates_follow_name_and_email(fresh_db, monkeypat
     )
     reply = router.handle_inbound(NEW, "Ana Lee, ana@example.com")
     assert reply == customer_agent.welcome_text(get_settings(), "Ana Lee")
-    # Frozen clock: Sunday Dec 13, 9 am. Monday's window closed Saturday noon, so Tuesday is first.
     assert reply.startswith("Thanks, Ana! Here is our menu:")
-    assert "White Sandwich Loaf $10.00" in reply
-    assert "Chilli Oil, Green Onion and Cheddar $15.00 (choose Mild, Medium or Hot)" in reply
-    assert "Tuesday, December 15, 5 pm to 10 pm (order by Sunday, December 13 at 5 pm)" in reply
-    assert "Wednesday, December 16, 12 pm to 5 pm" in reply
-    assert "Thursday, December 17, 5 pm to 10 pm" in reply
-    assert "Monday, December 14," not in reply and "Friday" not in reply
-    assert reply.endswith("What would you like to order, and for which day?")
+    assert "\n- White Sandwich Loaf $10.00\n" in reply
+    assert "\n- Chilli Oil, Green Onion and Cheddar $15.00 (choose Mild, Medium or Hot)\n" in reply
+    # General hours and the notice period, not a list of specific dates.
+    assert "\n- Monday and Wednesday, 12 pm to 5 pm\n" in reply
+    assert "\n- Tuesday, Thursday and Friday, 5 pm to 10 pm\n" in reply
+    assert "at least 48 hours before your pickup window starts, no same-day orders" in reply
+    assert "December" not in reply
+    assert "what date and time would you like to pick it up?" in reply
+    assert reply.endswith("how would you like to pay at pickup: Cash or Venmo?")
 
 
 def test_rejected_email_keeps_the_model_explanation(fresh_db, monkeypatch):
@@ -313,3 +322,122 @@ def test_asking_for_the_baker_hands_off(fresh_db, monkeypatch):
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
         assert conv.handoff is True
+
+
+# ---------------------------------------------------------------- pickup time and payment method
+
+ORDER = [{"item_key": "white_sandwich", "quantity": 2}]
+
+
+def ready_customer(phone=NEW):
+    with db.session_scope() as s:
+        from juniper.services import orders
+
+        c = orders.get_or_create_customer(s, phone)
+        orders.update_customer_details(s, c, "test", name="Jane Doe", email="jane@example.com")
+
+
+def errors(fake):
+    return [r["content"] for r in fake.tool_results if r.get("is_error")]
+
+
+def test_order_without_time_or_payment_is_refused(fresh_db, monkeypatch):
+    ready_customer()
+    fake = use(
+        monkeypatch,
+        [
+            [tool("propose_order", items=ORDER, pickup_date="2026-12-16", payment_method="cash")],
+            [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="15:00")],
+            [text("What time, and how will you pay?")],
+        ],
+    )
+    router.handle_inbound(NEW, "2 white loaves for wed dec 16")
+    refused = errors(fake)
+    assert "what time" in refused[0] and "how the customer will pay" in refused[1]
+    with db.session_scope() as s:
+        assert (
+            s.get(Conversation, s.scalar(select(Conversation.id).where(Conversation.phone == NEW))).pending_action
+            is None
+        )
+
+
+def test_pickup_time_must_be_inside_the_window(fresh_db, monkeypatch):
+    ready_customer()
+    fake = use(
+        monkeypatch,
+        [
+            [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="19:00", payment_method="cash")],
+            [text("Wednesday pickup is 12 to 5 pm. What time works?")],
+        ],
+    )
+    router.handle_inbound(NEW, "2 white loaves wed dec 16 at 7pm, cash")
+    assert "outside pickup hours" in errors(fake)[0] and "12 pm to 5 pm" in errors(fake)[0]
+
+
+def test_order_records_pickup_time_and_payment_method(fresh_db, monkeypatch):
+    ready_customer()
+    use(
+        monkeypatch,
+        [
+            [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="15:00", payment_method="venmo")],
+            [text("2 White Sandwich Loaves, $20.00, Wednesday at 3 pm, Venmo. Shall I place it?")],
+        ],
+    )
+    router.handle_inbound(NEW, "2 white loaves wed dec 16 at 3pm, venmo")
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("ignored")]])
+    router.handle_inbound(NEW, "yes")
+    with db.session_scope() as s:
+        order = s.scalars(select(Order)).one()
+        assert order.payment_method == "venmo"
+        assert order.pickup_time.strftime("%H:%M") == "15:00"
+        assert "Pickup Wednesday, December 16 at 3 pm" in messages_of(s, NEW)[-1][1]
+
+
+def test_new_customer_order_in_first_message_keeps_the_model_question(fresh_db, monkeypatch):
+    use(monkeypatch, [[text("Hi!")]])
+    router.handle_inbound(NEW, "hi")
+    use(
+        monkeypatch,
+        [
+            [tool("save_customer_details", name="Jane Doe", email="jane@example.com")],
+            [tool("propose_order", items=ORDER, pickup_date="2026-12-16")],
+            [text("Thanks, Jane! What time Wednesday, and how will you pay?")],
+        ],
+    )
+    reply = router.handle_inbound(NEW, "Jane Doe, jane@example.com, 2 white loaves for wed dec 16")
+    assert reply == "Thanks, Jane! What time Wednesday, and how will you pay?"
+
+
+def test_baker_manual_order_needs_a_payment_method(fresh_db, monkeypatch):
+    fake = use(
+        monkeypatch,
+        [
+            [tool("propose_manual_order", items=ORDER, pickup_date="2026-12-19", name="Sam")],
+            [text("How is Sam paying?")],
+        ],
+    )
+    router.handle_admin("Add 2 white loaves for Sam on Saturday")
+    assert "how this customer pays" in errors(fake)[0]
+
+    use(
+        monkeypatch,
+        [
+            [
+                tool(
+                    "propose_manual_order",
+                    items=ORDER,
+                    pickup_date="2026-12-19",
+                    pickup_time="10:30",
+                    name="Sam",
+                    payment_method="cash",
+                )
+            ],
+            [text("Add it?")],
+        ],
+    )
+    router.handle_admin("cash, pickup 10:30")
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("Added.")]])
+    router.handle_admin("yes")
+    with db.session_scope() as s:
+        order = s.scalars(select(Order)).one()
+        assert order.payment_method == "cash" and order.pickup_time.strftime("%H:%M") == "10:30"

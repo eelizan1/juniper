@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from juniper.agents.base import (
     HISTORY_NOTE,
     ITEMS_SCHEMA,
+    PICKUP_TIME_SCHEMA,
     AgentReply,
     Tool,
     date_context,
@@ -46,6 +47,8 @@ Call confirm_pending_action only after she replies yes in a new message. If she 
 - Orders are referred to by a reference like J-4F7Q2K. If she names a customer instead, look the order up \
 with list_orders and ask if it is ambiguous.
 - Messages to customers are sent from the Juniper number. Draft them in a friendly voice and confirm the text first.
+- A manual order needs a payment method (how the customer pays or will pay). If she did not say, ask \
+before proposing it. A pickup time is optional; record it when she gives one.
 - If a tool fails unexpectedly, tell her plainly what failed.
 
 {history_note}
@@ -140,6 +143,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
     def propose_manual_order(
         items: list[dict],
         pickup_date: str,
+        pickup_time: str | None = None,
         name: str | None = None,
         phone: str | None = None,
         email: str | None = None,
@@ -149,20 +153,23 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         completed: bool = False,
     ) -> dict:
         day = parse_date(pickup_date)
+        at = rules.parse_time(pickup_time)
+        if not payment_method:
+            raise RuleError(f"Ask the baker how this customer pays ({', '.join(settings.payment_methods)}) first.")
         rules.check_payment_method(settings, payment_method)
         if email:
             rules.check_email(email)
-        quote = orders.quote_order(session, items, day, enforce_schedule=False)
+        quote = orders.quote_order(session, items, day, enforce_schedule=False, pickup_time=at)
         q = quote.as_dict(settings)
         who = name or phone or "walk-up customer"
         summary = f"Manual order for {who}: {_item_text(quote)}. Total {q['total']}. Pickup {q['pickup']}."
-        if paid:
-            summary += " Marked paid" + (f" by {payment_method}" if payment_method else "") + "."
+        summary += f" Paid by {payment_method}." if paid else f" Paying by {payment_method}."
         if completed:
             summary += " Marked completed (already handed over)."
         payload = {
             "items": items,
             "pickup_date": day.isoformat(),
+            "pickup_time": at.strftime("%H:%M") if at else None,
             "name": name or (None if phone else "Walk-up customer"),
             "phone": normalize_phone(phone) if phone else None,
             "email": email,
@@ -177,6 +184,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         order_ref: str,
         items: list[dict] | None = None,
         pickup_date: str | None = None,
+        pickup_time: str | None = None,
         notes: str | None = None,
         payment_method: str | None = None,
     ) -> dict:
@@ -189,13 +197,19 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             else [{"item_key": i.item_key, "variant": i.variant, "quantity": i.quantity} for i in order.items]
         )
         day = parse_date(pickup_date) if pickup_date else order.pickup_date
-        quote = orders.quote_order(session, new_items, day, enforce_schedule=False, exclude_order_id=order.id)
+        new_time = rules.parse_time(pickup_time) or order.pickup_time
+        quote = orders.quote_order(
+            session, new_items, day, enforce_schedule=False, exclude_order_id=order.id, pickup_time=new_time
+        )
         q = quote.as_dict(settings)
         summary = f"Change order {order.ref} to: {_item_text(quote)}. New total {q['total']}. Pickup {q['pickup']}."
+        if payment_method:
+            summary += f" Paying by {payment_method}."
         payload = {
             "order_ref": order.ref,
             "items": items,
             "pickup_date": pickup_date,
+            "pickup_time": pickup_time,
             "notes": notes,
             "payment_method": payment_method,
         }
@@ -284,11 +298,16 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             {
                 "items": ITEMS_SCHEMA,
                 "pickup_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "pickup_time": PICKUP_TIME_SCHEMA,
                 "name": {"type": "string"},
                 "phone": {"type": "string"},
                 "email": {"type": "string"},
                 "notes": {"type": "string"},
-                "payment_method": {"type": "string", "enum": methods},
+                "payment_method": {
+                    "type": "string",
+                    "enum": methods,
+                    "description": "How the customer pays or will pay. Required: ask the baker if unknown.",
+                },
                 "paid": {"type": "boolean"},
                 "completed": {"type": "boolean"},
             },
@@ -303,6 +322,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                 "order_ref": {"type": "string"},
                 "items": ITEMS_SCHEMA,
                 "pickup_date": {"type": "string"},
+                "pickup_time": PICKUP_TIME_SCHEMA,
                 "notes": {"type": "string"},
                 "payment_method": {"type": "string", "enum": methods},
             },

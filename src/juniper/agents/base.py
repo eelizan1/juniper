@@ -78,6 +78,12 @@ ITEMS_SCHEMA = {
 }
 
 
+PICKUP_TIME_SCHEMA = {
+    "type": "string",
+    "description": "Pickup time in 24-hour HH:MM, inside that day's pickup window, for example 15:00",
+}
+
+
 def history_to_messages(history: list[Message]) -> list[dict]:
     """Turn stored texts into alternating user / assistant turns."""
     turns: list[dict] = []

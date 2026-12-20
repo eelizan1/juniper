@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from juniper.config import get_settings
 from juniper.models import AuditLog, Conversation, OrderSource, OrderStatus
-from juniper.services import conversations, orders
+from juniper.services import conversations, orders, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock
 from juniper.utils.formatting import format_datetime
@@ -89,6 +89,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             notes=p.get("notes"),
             payment_method=p.get("payment_method"),
             source=OrderSource.text,
+            pickup_time=rules.parse_time(p.get("pickup_time")),
         )
         return {
             "status": "done",
@@ -116,6 +117,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             payment_method=p.get("payment_method"),
             source=OrderSource.manual,
             enforce_schedule=False,
+            pickup_time=rules.parse_time(p.get("pickup_time")),
         )
         if p.get("paid"):
             orders.mark_paid(session, order, actor=actor, method=p.get("payment_method"))
@@ -138,6 +140,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             pickup_date=date.fromisoformat(p["pickup_date"]) if p.get("pickup_date") else None,
             notes=p.get("notes"),
             payment_method=p.get("payment_method"),
+            pickup_time=rules.parse_time(p.get("pickup_time")),
         )
         return {"status": "done", "order_ref": order.ref, "new_total": str(order.total)}
 
