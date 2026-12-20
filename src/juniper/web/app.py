@@ -83,7 +83,11 @@ def create_app(secrets: Secrets | None = None) -> FastAPI:
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
-        return {"status": "ok", "sms": "twilio" if secrets.twilio_sms_enabled else "simulator"}
+        return {
+            "status": "ok",
+            "sms": "twilio" if secrets.twilio_sms_enabled else "simulator",
+            "email": "resend" if secrets.resend_email_enabled else "outbox",
+        }
 
     @app.post(WEBHOOK_PATH)
     async def twilio_sms(request: Request, background: BackgroundTasks) -> Response:

@@ -41,8 +41,8 @@ def session(fresh_db):
 
 @pytest.fixture(autouse=True)
 def simulated_sms():
-    """Never send a real text from a test, whatever ENABLE_SMS_TWILIO a local .env sets."""
-    messaging.set_transports(sms=messaging.SimulatorSmsTransport())
+    """Never send a real text or email from a test, whatever a local .env sets."""
+    messaging.set_transports(sms=messaging.SimulatorSmsTransport(), email=messaging.OutboxEmailTransport())
     yield
 
 

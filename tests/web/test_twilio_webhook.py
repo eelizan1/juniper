@@ -44,6 +44,7 @@ def client(fresh_db):
         twilio_auth_token=TOKEN,
         twilio_phone_number=JUNIPER_NUMBER,
         public_base_url=BASE_URL,
+        resend_email_enabled=False,
     )
     return TestClient(web.create_app(secrets))
 
@@ -153,4 +154,4 @@ def test_carrier_keyword():
 
 
 def test_healthz(client):
-    assert client.get("/healthz").json() == {"status": "ok", "sms": "twilio"}
+    assert client.get("/healthz").json() == {"status": "ok", "sms": "twilio", "email": "outbox"}

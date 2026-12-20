@@ -9,8 +9,8 @@ conversations, and plain Python code decides every price, total, pickup window, 
 
 > Status: working MVP demo. By default text messages and email are simulated (a chat simulator and
 > an on-screen outbox), and the data lives in SQLite. Real SMS through Twilio can be turned on with
-> `ENABLE_SMS_TWILIO=true` (see [docs/twilio.md](docs/twilio.md)). Interfaces for a transactional email
-> service and Postgres are already in place.
+> `ENABLE_SMS_TWILIO=true` (see [docs/twilio.md](docs/twilio.md)), and real email through Resend
+> with `ENABLE_EMAIL_RESEND=true` (see [docs/resend.md](docs/resend.md)). Postgres is supported too.
 
 ## Features
 
@@ -20,7 +20,9 @@ For customers
 - Place, look up, change or cancel an order. Juniper reads back a summary and waits for a yes.
 - Only valid pickup slots are offered, at least 48 hours ahead, never the same day. If a date is
   too soon, Juniper suggests the next open dates.
-- Confirmation by text and email with items, total, pickup window and payment details.
+- Confirmation by text with items, total, pickup window and payment details. Customer emails are
+  off for now (`orders.confirmation_channels` in config.yaml); the baker gets an email for every
+  new, changed or cancelled order instead.
 
 For the baker
 - Text Juniper to list or search orders, move orders through their statuses, mark orders paid,
@@ -140,7 +142,7 @@ Render once real texting is on. Steps and the list of secrets are in [docs/deplo
 
 - Go live on real SMS: buy a Twilio number and finish A2P 10DLC registration (the code is in place,
   see [docs/twilio.md](docs/twilio.md)).
-- Confirmation emails through a transactional email service such as Resend or Postmark.
+- Customer confirmation emails from a verified domain (the Resend sender is in place).
 - Postgres (for example Supabase) with Alembic migrations.
 - A full baker web app with real authentication, payments and revenue history.
 - Bake planning and ingredient shopping suggestions.

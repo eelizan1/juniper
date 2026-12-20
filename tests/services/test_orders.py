@@ -14,6 +14,7 @@ from juniper.services.rules import RuleError
 PHONE = "+15551234567"
 WED = date(2026, 12, 16)
 MON = date(2026, 12, 14)
+BAKER_EMAIL = "junipersourdough@gmail.com"
 
 
 def test_first_order_requires_name_and_email(session):
@@ -39,7 +40,7 @@ def test_create_order_prices_notifies_and_audits(session, customer):
     assert order.ref.startswith("J-")
 
     emails = session.scalars(select(EmailOutbox)).all()
-    assert len(emails) == 1 and emails[0].to_address == "ana@example.com"
+    assert [e.to_address for e in emails] == [BAKER_EMAIL]  # customer emails are off in config.yaml
     texts = session.scalars(select(Message)).all()
     phones = {m.conversation.phone for m in texts}
     assert PHONE in phones and get_secrets().baker_phone in phones
@@ -158,3 +159,83 @@ def test_baker_not_texted_about_her_own_status_change(session, customer):
     )
     orders.cancel_order(session, order, actor="baker", by_customer=False)
     assert len(_baker_texts(session)) == 1  # only the new-order text
+
+
+def _emails(session):
+    return session.scalars(select(EmailOutbox)).all()
+
+
+def test_baker_gets_order_email_with_details(session, customer):
+    order = orders.create_order(
+        session,
+        customer,
+        [{"item_key": "chilli_oil_cheddar", "quantity": 2, "variant": "Hot"}],
+        WED,
+        actor="customer agent",
+        notes="Slice one please",
+    )
+    (email,) = _emails(session)
+    assert email.to_address == BAKER_EMAIL
+    assert email.order_id == order.id
+    assert email.subject == f"New order {order.ref}: Ana Baker, pickup Wednesday, December 16, 12 pm to 5 pm"
+    assert "Customer: Ana Baker" in email.body
+    assert "Phone: +15551234567" in email.body
+    assert "Email: ana@example.com" in email.body
+    assert "2 x Chilli Oil, Green Onion and Cheddar (Hot)  $30.00" in email.body
+    assert "Total: $30.00" in email.body
+    assert "Notes: Slice one please" in email.body
+
+
+def test_customer_gets_no_email_when_email_channel_is_off(session, customer, settings):
+    assert "email" not in settings.confirmation_channels
+    orders.create_order(session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent")
+    assert "ana@example.com" not in {e.to_address for e in _emails(session)}
+
+
+def test_customer_email_comes_back_when_channel_is_on(session, customer, settings, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(orders, "get_settings", lambda: replace(settings, confirmation_channels=("text", "email")))
+    orders.create_order(session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent")
+    assert sorted(e.to_address for e in _emails(session)) == ["ana@example.com", BAKER_EMAIL]
+
+
+def test_baker_email_off_when_blank(session, customer, settings, monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(orders, "get_settings", lambda: replace(settings, baker_email=""))
+    orders.create_order(session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent")
+    assert _emails(session) == []
+
+
+def test_baker_emailed_when_customer_cancels_not_when_she_does(session, customer):
+    first = orders.create_order(
+        session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent"
+    )
+    orders.cancel_order(session, first, actor="customer agent", by_customer=True)
+    subjects = [e.subject for e in _emails(session)]
+    assert len(subjects) == 2
+    assert any(s.startswith(f"Order cancelled {first.ref}: Ana Baker") for s in subjects)
+
+    second = orders.create_order(
+        session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent"
+    )
+    orders.cancel_order(session, second, actor="baker", by_customer=False)
+    assert len(_emails(session)) == 3  # her own cancellation sends nothing more
+
+
+def test_failed_email_keeps_the_order(session, customer):
+    from juniper.services import messaging
+
+    class Broken:
+        def deliver(self, to_address, subject, body):
+            raise RuntimeError("Resend is down")
+
+    messaging.set_transports(email=Broken())
+    order = orders.create_order(
+        session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent"
+    )
+    assert order.id is not None
+    (email,) = _emails(session)
+    assert email.status == "failed"
+    assert "email_failed" in [a.action for a in session.scalars(select(AuditLog)).all()]

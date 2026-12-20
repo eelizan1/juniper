@@ -135,3 +135,67 @@ def test_split_body():
     assert split_body("short") == ["short"]
     assert split_body("aaaa bbbb", limit=5) == ["aaaa", "bbbb"]
     assert split_body("abcdefghij", limit=4) == ["abcd", "efgh", "ij"]
+
+
+# ---------------------------------------------------------------- email
+
+
+class FakeResponse:
+    def __init__(self, status_code, payload=None, text=""):
+        self.status_code = status_code
+        self._payload = payload or {}
+        self.text = text
+
+    def json(self):
+        return self._payload
+
+
+def test_email_outbox_is_the_default(monkeypatch):
+    monkeypatch.delenv("ENABLE_EMAIL_RESEND", raising=False)
+    secrets = load_secrets()
+    assert secrets.resend_email_enabled is False
+    assert isinstance(messaging.build_email_transport(secrets), messaging.OutboxEmailTransport)
+
+
+def test_resend_env_is_read(monkeypatch):
+    monkeypatch.setenv("ENABLE_EMAIL_RESEND", "true")
+    monkeypatch.setenv("RESEND_API_KEY", "re_test")
+    monkeypatch.setenv("EMAIL_FROM", "")
+    secrets = load_secrets()
+    assert secrets.resend_email_enabled is True
+    assert secrets.resend_api_key == "re_test"
+    assert secrets.email_from == "Juniper Sourdough <onboarding@resend.dev>"
+
+
+def test_resend_flag_without_key_is_refused():
+    secrets = replace(get_secrets(), resend_email_enabled=True, resend_api_key="")
+    with pytest.raises(ValueError, match="RESEND_API_KEY"):
+        messaging.build_email_transport(secrets)
+
+
+def test_resend_flag_builds_resend_transport():
+    secrets = replace(get_secrets(), resend_email_enabled=True, resend_api_key="re_test", email_from="J <a@b.com>")
+    transport = messaging.build_email_transport(secrets)
+    assert isinstance(transport, messaging.ResendEmailTransport)
+    assert transport.from_address == "J <a@b.com>"
+
+
+def test_resend_transport_posts_plain_text_email():
+    client = MagicMock()
+    client.post.return_value = FakeResponse(200, {"id": "email_123"})
+    messaging.ResendEmailTransport("re_test", "J <a@b.com>", client=client).deliver("baker@example.com", "Hi", "Body")
+    client.post.assert_called_once_with(
+        messaging.RESEND_API_URL,
+        headers={"Authorization": "Bearer re_test"},
+        json={"from": "J <a@b.com>", "to": ["baker@example.com"], "subject": "Hi", "text": "Body"},
+    )
+
+
+def test_resend_refusal_is_raised():
+    client = MagicMock()
+    client.post.return_value = FakeResponse(
+        403, text='{"message":"You can only send testing emails to your own email"}'
+    )
+    transport = messaging.ResendEmailTransport("re_test", "J <a@b.com>", client=client)
+    with pytest.raises(RuntimeError, match="status 403"):
+        transport.deliver("someone@example.com", "Hi", "Body")

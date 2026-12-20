@@ -27,9 +27,12 @@ Environment variables (see `.env.example`):
 | `ENABLE_SMS_TWILIO` | `true` sends real texts through Twilio; `false` (default) keeps the simulator |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | Twilio credentials and number, needed only with `ENABLE_SMS_TWILIO=true` |
 | `PUBLIC_BASE_URL` | Public URL of `juniper serve`, used to check Twilio webhook signatures |
+| `ENABLE_EMAIL_RESEND` | `true` sends real email through Resend; `false` (default) keeps email in the outbox |
+| `RESEND_API_KEY` | Resend API key, needed only with `ENABLE_EMAIL_RESEND=true` |
+| `EMAIL_FROM` | Sender address; blank uses Resend's test sender `onboarding@resend.dev` |
 
 Setting up real SMS (Twilio account, number, A2P 10DLC registration, ngrok and hosting) is
-covered in [twilio.md](twilio.md).
+covered in [twilio.md](twilio.md). Real email through Resend is covered in [resend.md](resend.md).
 
 Both agents run on the Claude Messages API with server-side refusal fallback turned on, so a
 declined request is retried on a fallback model.
