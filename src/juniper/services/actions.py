@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from juniper.config import get_settings
 from juniper.models import AuditLog, Conversation, OrderSource, OrderStatus
-from juniper.services import conversations, orders, rules
+from juniper.services import availability, conversations, orders, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock
 from juniper.utils.formatting import format_datetime
@@ -160,7 +160,30 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
         orders.message_customer(session, p["phone"], p["body"], actor=actor)
         return {"status": "done", "sent_to": p["phone"]}
 
+    if kind == "availability":
+        av = availability.load(session)
+        for edit in p.get("edits") or [p]:  # older proposals held a single edit
+            av = apply_availability_edit(av, edit)
+        availability.save(session, av, actor)
+        return {"status": "done", "availability": availability.describe(av, clock.now(), get_settings())}
+
     raise RuleError(f"Unknown action {kind!r}.")
+
+
+def apply_availability_edit(av, p: dict):
+    """Apply one proposed availability change (see the baker agent's propose_ tools) to av."""
+    edit = p["edit"]
+    if edit == "day_hours":
+        return availability.set_day_hours(av, p["weekday"], p["start"], p["end"])
+    if edit == "close_weekday":
+        return availability.close_weekday(av, p["weekday"])
+    if edit == "close_date":
+        return availability.set_closed_date(av, date.fromisoformat(p["date"]), p.get("note") or "")
+    if edit == "reopen_date":
+        return availability.reopen_date(av, date.fromisoformat(p["date"]))
+    if edit == "notice":
+        return availability.set_notice(av, p["hours"])
+    raise RuleError(f"Unknown availability change {edit!r}.")
 
 
 def _check_owner(session: Session, conv: Conversation, order) -> None:

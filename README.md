@@ -101,7 +101,9 @@ moment and runs forward.
 
 ## Configuration
 
-Menu, prices, pickup schedule, cutoff, payment methods and message templates live in `config.yaml`.
+Menu, prices, payment methods and message templates live in `config.yaml`. The pickup schedule,
+closed dates and order notice start there too, but are then stored in the database so the baker can
+change them by asking the assistant.
 Secrets and settings such as the API key and the baker's phone number come from environment
 variables (see `.env.example`). Details are in [docs/configuration.md](docs/configuration.md).
 

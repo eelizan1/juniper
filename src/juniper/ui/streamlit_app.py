@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from juniper.config import get_secrets, get_settings
 from juniper.models import (
     AuditLog,
+    AvailabilitySetting,
     Conversation,
     ConversationRole,
     Customer,
@@ -29,13 +30,15 @@ from juniper.models import (
     PaymentStatus,
 )
 from juniper.models.database import reset_database, session_scope
-from juniper.services import conversations, orders, router, rules
+from juniper.services import availability, conversations, orders, router, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
 from juniper.utils.phone import normalize_phone
 
-settings = get_settings()
 secrets = get_secrets()
+with session_scope() as _s:
+    availability.refresh(_s)  # pickup hours the baker set through the assistant
+settings = get_settings()
 
 st.set_page_config(page_title="Juniper", layout="wide")
 
@@ -258,8 +261,17 @@ show_flash()
 # The key gives the tabs a stable identity across reruns. Without it, a rerun that changes what a tab
 # shows (picking "New customer number" in the simulator adds a phone field) sent the page back to the
 # first tab.
-tab_assistant, tab_chat, tab_orders, tab_calendar, tab_convos, tab_email, tab_audit = st.tabs(
-    ["Admin assistant", "Text simulator", "Orders", "Calendar", "Conversations", "Emails sent", "Audit log"],
+tab_assistant, tab_chat, tab_orders, tab_calendar, tab_availability, tab_convos, tab_email, tab_audit = st.tabs(
+    [
+        "Admin assistant",
+        "Text simulator",
+        "Orders",
+        "Calendar",
+        "Availability",
+        "Conversations",
+        "Emails sent",
+        "Audit log",
+    ],
     key="main_tabs",
 )
 
@@ -605,12 +617,77 @@ with tab_calendar:
                     if window:
                         check = rules.check_pickup_date(settings, day, now)
                         st.caption(f"{window.label}. " + ("Open for orders" if check.ok else "Orders closed"))
+                    elif rules.closed_note(settings, day) is not None:
+                        note = rules.closed_note(settings, day)
+                        st.caption("Closed" + (f" ({note})" if note else ""))
                     else:
                         st.caption("No pickup")
                     if day in by_day:
                         st.markdown(f"{loaves[day]} loaves")
                         for line in by_day[day]:
                             st.caption(line)
+
+# ---------------------------------------------------------------- availability
+
+with tab_availability:
+    st.subheader("Pickup availability")
+    st.caption(
+        "What customers can book right now. To change it, ask the Admin assistant, for example "
+        '"Mondays 1 to 6 pm", "closed Dec 25 for Christmas" or "make the notice 72 hours".'
+    )
+    now = clock.now()
+    with session_scope() as s:
+        av = availability.load(s)
+        row = s.get(AvailabilitySetting, availability.ROW_ID)
+        last_change = (row.updated_by, row.updated_at) if row else (None, None)
+
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Weekly pickup hours**")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {"Day": name, "Hours": av.windows[av.schedule[i]].label if i in av.schedule else "Closed"}
+                    for i, name in enumerate(availability.DAY_NAMES)
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        same_day = "same-day orders allowed" if settings.same_day_orders else "no same-day orders"
+        st.markdown(f"**Order notice:** {av.order_cutoff_hours} hours before the pickup window starts ({same_day}).")
+    with right:
+        st.markdown("**Closed dates**")
+        closed = rules.upcoming_closed_dates(settings, now, days=366)
+        if closed:
+            st.dataframe(
+                pd.DataFrame([{"Date": formatting.format_date(d), "Note": note or "-"} for d, note in closed]),
+                hide_index=True,
+                width="stretch",
+            )
+        else:
+            st.caption("No upcoming closed dates.")
+        st.markdown("**Next dates open for orders**")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Date": formatting.format_date(d),
+                        "Hours": rules.window_for_date(settings, d).label,
+                        "Order by": formatting.format_datetime(rules.order_cutoff(settings, d), settings),
+                    }
+                    for d in rules.next_pickup_dates(settings, now, count=6)
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+
+    who, when = last_change
+    if who and who != "config.yaml" and when:
+        st.caption(f"Last changed by {who} on {local_time(when)}.")
+    else:
+        st.caption("Using the starting values from config.yaml.")
 
 # ---------------------------------------------------------------- conversations
 

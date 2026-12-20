@@ -138,7 +138,13 @@ def date_context(settings: Settings) -> str:
     for offset in range(15):
         day = today + timedelta(days=offset)
         window = rules.window_for_date(settings, day)
-        tag = f"pickup {window.label}" if window else "no pickup"
+        note = rules.closed_note(settings, day)
+        if window:
+            tag = f"pickup {window.label}"
+        elif note is not None:
+            tag = "closed" + (f": {note}" if note else "")
+        else:
+            tag = "no pickup"
         lines.append(f"- {day.isoformat()} {day.strftime('%A')} ({tag})")
     return "\n".join(lines)
 

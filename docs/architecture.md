@@ -52,7 +52,9 @@ change or cancel on their own only while an order is CREATED and before the cuto
 `customers`, `orders` (status, payment status, total, pickup date and window), `order_items` (item,
 variant, quantity and the price at the time of the order), `conversations` (one per phone number,
 with handoff state and any proposal waiting for a yes), `messages`, `audit_log` and
-`email_outbox`. Menu items and pickup windows live in `config.yaml`, not in the database. Orders
+`email_outbox`, plus `availability`: one row with the live pickup hours, closed dates and order
+notice, seeded from `config.yaml` and then edited by the baker through the assistant. Menu items live
+in `config.yaml`, not in the database. Orders
 keep the item name and price they were placed with, so history stays correct when the menu changes.
 
 ## Where the code lives

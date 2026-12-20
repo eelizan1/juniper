@@ -4,6 +4,7 @@ juniper demo       Start the Streamlit demo UI
 juniper init-db    Create the database tables
 juniper seed       Load sample customers and orders
 juniper reset-db   Delete all data and recreate the tables
+juniper reset-availability  Replace the baker's pickup hour changes with config.yaml's values
 juniper chat PHONE Text Juniper from the terminal as PHONE (the baker's number or a customer's)
 juniper serve      Start the web server with the Twilio SMS webhook
 """
@@ -50,6 +51,22 @@ def _reset_db(args: argparse.Namespace) -> int:
             return 1
     reset_database()
     print("Database reset.")
+    return 0
+
+
+def _reset_availability(args: argparse.Namespace) -> int:
+    from juniper.models.database import session_scope
+    from juniper.services import availability
+
+    if not args.yes:
+        answer = input("This replaces the pickup hours, closed dates and order notice with config.yaml's. Type 'yes': ")
+        if answer.strip().lower() != "yes":
+            print("Cancelled.")
+            return 1
+    with session_scope() as session:
+        av = availability.reset_to_config(session, "command line")
+        print("\n".join(availability.week_lines(av)))
+    print("Pickup availability reset to config.yaml.")
     return 0
 
 
@@ -102,6 +119,12 @@ def build_parser() -> argparse.ArgumentParser:
     reset = sub.add_parser("reset-db", help="Delete all data and recreate the tables")
     reset.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
     reset.set_defaults(func=_reset_db)
+
+    reset_av = sub.add_parser(
+        "reset-availability", help="Replace the baker's pickup hour changes with config.yaml's values"
+    )
+    reset_av.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
+    reset_av.set_defaults(func=_reset_availability)
 
     chat = sub.add_parser("chat", help="Text Juniper from the terminal")
     chat.add_argument("phone", help="Sender phone number")
