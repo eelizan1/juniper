@@ -10,6 +10,7 @@ from juniper.models.orm import (  # noqa: F401
     Direction,
     EmailOutbox,
     InboundSms,
+    LocationStatus,
     Message,
     Order,
     OrderItem,

@@ -19,6 +19,7 @@ from juniper.models import (
     AuditLog,
     Customer,
     EmailOutbox,
+    LocationStatus,
     Order,
     OrderItem,
     OrderSource,
@@ -117,6 +118,7 @@ def list_orders(
     pickup_to: date | None = None,
     payment_status: PaymentStatus | None = None,
     search: str | None = None,
+    location_status: LocationStatus | None = None,
     limit: int = 200,
 ) -> list[Order]:
     q = select(Order).options(selectinload(Order.items), selectinload(Order.customer)).join(Order.customer)
@@ -130,6 +132,8 @@ def list_orders(
         q = q.where(Order.pickup_date <= pickup_to)
     if payment_status:
         q = q.where(Order.payment_status == payment_status)
+    if location_status:
+        q = q.where(Order.location_status == location_status)
     if search:
         like = f"%{search.strip()}%"
         q = q.where(
@@ -139,6 +143,7 @@ def list_orders(
                 Customer.email.ilike(like),
                 Order.ref.ilike(like),
                 Order.notes.ilike(like),
+                Order.location_request.ilike(like),
             )
         )
     q = q.order_by(Order.pickup_date, Order.created_at).limit(limit)
@@ -260,6 +265,8 @@ def snapshot(order: Order) -> dict:
         "pickup_time": order.pickup_time.strftime("%H:%M") if order.pickup_time else None,
         "total": str(order.total),
         "notes": order.notes,
+        "location_request": order.location_request,
+        "location_status": order.location_status.value if order.location_status else None,
         "items": [
             {"item_key": i.item_key, "variant": i.variant, "quantity": i.quantity, "line_total": str(i.line_total)}
             for i in order.items
@@ -279,8 +286,10 @@ def create_order(
     source: OrderSource = OrderSource.text,
     enforce_schedule: bool = True,
     pickup_time: time | None = None,
+    location_request: str | None = None,
 ) -> Order:
     settings = get_settings()
+    location_request = rules.check_location_request(location_request) if location_request else None
     if source == OrderSource.text and not customer.has_details:
         raise RuleError(f"We need the customer's {details_wanted(get_settings())} before the first order.")
     if notes and not settings.allow_customizations:
@@ -295,6 +304,10 @@ def create_order(
         payment_status=PaymentStatus.unpaid,
     )
     _apply_quote(order, quote)
+    if location_request:
+        order.location_request = location_request
+        # The baker's own orders need no approval; a customer's request waits for her.
+        order.location_status = LocationStatus.pending if source == OrderSource.text else LocationStatus.approved
     session.add(order)
     session.flush()
     audit(session, actor, "order_created", order, after=snapshot(order))
@@ -313,7 +326,10 @@ def change_order(
     notes: str | None = None,
     payment_method: str | None = None,
     pickup_time: time | None = None,
+    location_request: str | None = None,
 ) -> Order:
+    """location_request: None keeps the pickup place, "" goes back to the usual location, anything else
+    asks for that place (a customer's request waits for the baker; the baker's own change applies at once)."""
     settings = get_settings()
     now = clock.now()
     if by_customer:
@@ -342,11 +358,82 @@ def change_order(
         order.notes = notes.strip() or None
     if payment_method is not None:
         order.payment_method = rules.check_payment_method(settings, payment_method)
+    if location_request is not None:
+        _set_location_request(order, location_request, by_customer=by_customer)
     order.updated_at = now
     session.flush()
     audit(session, actor, "order_changed", order, before=before, after=snapshot(order))
     notify_order_event(session, order, "changed", actor)
     return order
+
+
+def _set_location_request(order: Order, place: str, *, by_customer: bool) -> None:
+    place = " ".join((place or "").split())
+    if not place:
+        order.location_request = None
+        order.location_status = None
+        return
+    place = rules.check_location_request(place)
+    if by_customer and place == order.location_request and order.location_status != LocationStatus.declined:
+        return  # same request again: keep its current answer
+    order.location_request = place
+    order.location_status = LocationStatus.pending if by_customer else LocationStatus.approved
+
+
+def pending_location_requests(session: Session) -> list[Order]:
+    """Open orders whose customer asked for another pickup place and is waiting for the baker."""
+    return list_orders(
+        session,
+        statuses=[OrderStatus.CREATED, OrderStatus.IN_PROGRESS],
+        location_status=LocationStatus.pending,
+    )
+
+
+def decide_location_request(
+    session: Session, order: Order, *, approve: bool, actor: str, note: str | None = None
+) -> Order:
+    """The baker approves or declines a customer's request to pick up somewhere else, and the customer is texted."""
+    settings = get_settings()
+    if not order.location_pending:
+        raise RuleError(f"Order {order.ref} has no pickup location request waiting for an answer.")
+    if order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
+        raise RuleError(f"Order {order.ref} is {order.status.value}.")
+    order.location_status = LocationStatus.approved if approve else LocationStatus.declined
+    order.updated_at = clock.now()
+    session.flush()
+    audit(
+        session,
+        actor,
+        "location_approved" if approve else "location_declined",
+        order,
+        location_request=order.location_request,
+        note=note,
+    )
+    session.refresh(order, ["customer"])
+    if order.customer and order.customer.phone:
+        values = _template_values(settings, order, "changed")
+        values["note_line"] = (note or "").strip()
+        key = "location_approved_text" if approve else "location_declined_text"
+        default = (
+            "{business_name}: pickup for order {ref} is now at {requested_location}."
+            if approve
+            else "{business_name}: pickup for order {ref} stays at {default_location}."
+        )
+        text = settings.templates.get(key, default).format(**values)
+        conversations.send_text(session, order.customer.phone, " ".join(text.split()), author="system")
+    return order
+
+
+def location_text(settings: Settings, order: Order) -> str:
+    """Where this order is picked up."""
+    return order.custom_location or settings.pickup_location
+
+
+def location_request_line(order: Order) -> str:
+    """A sentence about a pickup place request still waiting for the baker, or an empty string."""
+    if order.location_pending:
+        return f"You asked to pick up at {order.location_request} instead. The baker will text you to confirm."
+    return ""
 
 
 def cancel_order(session: Session, order: Order, *, actor: str, by_customer: bool, reason: str | None = None) -> Order:
@@ -489,6 +576,11 @@ def _template_values(settings: Settings, order: Order, action: str) -> dict:
         "pickup": pickup_text(settings, order.pickup_date, window.label if window else None, order.pickup_time),
         "payment_line": settings.payment_line(order.payment_method),
         "location_line": settings.pickup_location_note,
+        "location": location_text(settings, order),
+        "location_request_line": location_request_line(order),
+        "requested_location": order.location_request or "",
+        "default_location": settings.pickup_location,
+        "note_line": "",
         "notes": order.notes or "",
     }
 
@@ -535,6 +627,13 @@ def baker_order_text(order: Order, action: str, values: dict) -> str:
         text = f"{kind} {order.ref} from {who}{contact}: {values['items']}. Pickup {values['pickup']}. Total {values['total']}."
     else:
         text = f"Order {order.ref} {action} by {who}{contact}: {values['items']}. Pickup {values['pickup']}. Total {values['total']}."
+    if order.location_pending:
+        text += (
+            f" Location request: {order.location_request} (instead of {values['default_location']})."
+            " Text me approve or decline."
+        )
+    elif order.custom_location:
+        text += f" Pickup at {order.custom_location}."
     if order.notes:
         text += f" Notes: {order.notes}"
     return text
@@ -554,6 +653,11 @@ def baker_order_email(settings: Settings, order: Order, action: str, values: dic
         "customer_phone": (customer.phone if customer else None) or "none",
         "customer_email": (customer.email if customer else None) or "none",
         "notes_or_none": order.notes or "none",
+        "location_request_line": (
+            f"(customer asked to pick up at {order.location_request} instead: waiting for your OK)"
+            if order.location_pending
+            else ""
+        ),
     }
     t = settings.templates
     subject = t.get("baker_email_subject", "{order_kind} {ref}: {customer_name}").format(**email_values)

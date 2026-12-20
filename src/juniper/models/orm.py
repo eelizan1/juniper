@@ -65,6 +65,14 @@ class PaymentStatus(str, enum.Enum):
     paid = "paid"
 
 
+class LocationStatus(str, enum.Enum):
+    """A customer's request to pick up somewhere other than the usual location."""
+
+    pending = "pending"
+    approved = "approved"
+    declined = "declined"
+
+
 class OrderSource(str, enum.Enum):
     text = "text"
     manual = "manual"
@@ -130,6 +138,10 @@ class Order(Base):
     # The time the customer said they would come, inside the window. Null on older orders.
     pickup_time: Mapped[time | None] = mapped_column(Time)
     notes: Mapped[str | None] = mapped_column(Text)
+    # A pickup place the customer asked for instead of the usual one (config.yaml business.pickup_location),
+    # and the baker's answer. The order is picked up at the usual place unless the status is approved.
+    location_request: Mapped[str | None] = mapped_column(Text)
+    location_status: Mapped[LocationStatus | None] = mapped_column(_enum(LocationStatus))
     status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus), default=OrderStatus.CREATED, index=True)
     payment_status: Mapped[PaymentStatus] = mapped_column(_enum(PaymentStatus), default=PaymentStatus.unpaid)
     payment_method: Mapped[str | None] = mapped_column(String(20))
@@ -146,6 +158,17 @@ class Order(Base):
     @property
     def loaf_count(self) -> int:
         return sum(i.quantity for i in self.items)
+
+    @property
+    def location_pending(self) -> bool:
+        return self.location_status == LocationStatus.pending and bool(self.location_request)
+
+    @property
+    def custom_location(self) -> str | None:
+        """The approved custom pickup place, or None when the order uses the usual location."""
+        if self.location_status == LocationStatus.approved and self.location_request:
+            return self.location_request
+        return None
 
 
 class OrderItem(Base):

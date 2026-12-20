@@ -56,6 +56,10 @@ to see it and the propose_ tools to change it. Put every day or date she asked f
 so she confirms once (hours that differ by day need one proposal per set of hours). Changes apply to the very \
 next customer text. They never move existing orders: if a proposal says orders are booked on that day, \
 include that in the read-back so she can decide whether to message those customers.
+- Pickup is usually at {pickup_location}. Customers can request another place for an order; she approves \
+or declines each request (list_location_requests, then propose_location_decision). If she answers \
+without naming the order and only one request is waiting, use that one; otherwise ask which. The customer \
+is texted her answer automatically. She can also set an order's pickup place herself with pickup_location.
 - If a tool fails unexpectedly, tell her plainly what failed.
 
 {history_note}
@@ -158,6 +162,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         payment_method: str | None = None,
         paid: bool = False,
         completed: bool = False,
+        pickup_location: str | None = None,
     ) -> dict:
         day = parse_date(pickup_date)
         at = rules.parse_time(pickup_time)
@@ -171,6 +176,9 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         who = name or phone or "walk-up customer"
         summary = f"Manual order for {who}: {_item_text(quote)}. Total {q['total']}. Pickup {q['pickup']}."
         summary += f" Paid by {payment_method}." if paid else f" Paying by {payment_method}."
+        place = rules.check_location_request(pickup_location) if pickup_location else None
+        if place:
+            summary += f" Pickup at {place}."
         if completed:
             summary += " Marked completed (already handed over)."
         payload = {
@@ -184,6 +192,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             "payment_method": payment_method,
             "paid": paid,
             "completed": completed,
+            "location_request": place,
         }
         return actions.propose(session, conv, "manual_order", payload, summary)
 
@@ -194,6 +203,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         pickup_time: str | None = None,
         notes: str | None = None,
         payment_method: str | None = None,
+        pickup_location: str | None = None,
     ) -> dict:
         order = orders.find_order(session, order_ref)
         if order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
@@ -212,6 +222,11 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         summary = f"Change order {order.ref} to: {_item_text(quote)}. New total {q['total']}. Pickup {q['pickup']}."
         if payment_method:
             summary += f" Paying by {payment_method}."
+        if pickup_location is not None:
+            pickup_location = " ".join(pickup_location.split())
+            if pickup_location:
+                pickup_location = rules.check_location_request(pickup_location)
+            summary += f" Pickup at {pickup_location or settings.pickup_location}."
         payload = {
             "order_ref": order.ref,
             "items": items,
@@ -219,8 +234,35 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             "pickup_time": pickup_time,
             "notes": notes,
             "payment_method": payment_method,
+            "location_request": pickup_location,
         }
         return actions.propose(session, conv, "change_order", payload, summary)
+
+    def list_location_requests() -> dict:
+        found = orders.pending_location_requests(session)
+        return {
+            "usual_location": settings.pickup_location,
+            "count": len(found),
+            "requests": [baker_view(o) for o in found],
+        }
+
+    def propose_location_decision(order_ref: str, approve: bool, note: str | None = None) -> dict:
+        order = orders.find_order(session, order_ref)
+        if not order.location_pending:
+            raise RuleError(f"Order {order.ref} has no pickup location request waiting for an answer.")
+        who = order.customer.name if order.customer and order.customer.name else "the customer"
+        if approve:
+            summary = f"Approve pickup at {order.location_request} for order {order.ref} ({who})."
+        else:
+            summary = (
+                f"Decline pickup at {order.location_request} for order {order.ref} ({who}); "
+                f"pickup stays at {settings.pickup_location}."
+            )
+        if note:
+            summary += f' Adding: "{note.strip()}"'
+        summary += " The customer gets a text with the answer."
+        payload = {"order_ref": order.ref, "approve": bool(approve), "note": (note or "").strip() or None}
+        return actions.propose(session, conv, "location_decision", payload, summary)
 
     def propose_customer_message(body: str, order_ref: str | None = None, phone: str | None = None) -> dict:
         if order_ref:
@@ -385,6 +427,11 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                 },
                 "paid": {"type": "boolean"},
                 "completed": {"type": "boolean"},
+                "pickup_location": {
+                    "type": "string",
+                    "description": "Only if she names a pickup place other than the usual one. "
+                    "Applies without approval; an empty string goes back to the usual location.",
+                },
             },
             propose_manual_order,
             ["items", "pickup_date"],
@@ -400,9 +447,32 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                 "pickup_time": PICKUP_TIME_SCHEMA,
                 "notes": {"type": "string"},
                 "payment_method": {"type": "string", "enum": methods},
+                "pickup_location": {
+                    "type": "string",
+                    "description": "Only if she names a pickup place other than the usual one. "
+                    "Applies without approval; an empty string goes back to the usual location.",
+                },
             },
             propose_order_change,
             ["order_ref"],
+        ),
+        Tool(
+            "list_location_requests",
+            "Open orders whose customer asked to pick up somewhere other than the usual location, "
+            "waiting for her approval.",
+            {},
+            list_location_requests,
+        ),
+        Tool(
+            "propose_location_decision",
+            "Propose approving or declining a customer's pickup location request. The customer is texted the answer.",
+            {
+                "order_ref": {"type": "string"},
+                "approve": {"type": "boolean"},
+                "note": {"type": "string", "description": "Optional words for the customer, for example a reason"},
+            },
+            propose_location_decision,
+            ["order_ref", "approve"],
         ),
         Tool(
             "propose_customer_message",
@@ -476,6 +546,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
         business_name=settings.business_name,
         date_context=date_context(settings),
         history_note=HISTORY_NOTE,
+        pickup_location=settings.pickup_location or "the usual pickup spot",
         done_context=done_context(actions.recent_done(session, conv)),
         pending_line=f"Waiting for her yes on: {pending['summary']}" if pending else "",
     )
