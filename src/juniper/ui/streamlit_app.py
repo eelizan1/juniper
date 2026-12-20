@@ -194,6 +194,14 @@ def window_label(key: str | None) -> str:
     return settings.windows[key].label if key in settings.windows else "-"
 
 
+def location_cell(order) -> str:
+    """The Location column: where the order is picked up, plus a request still waiting for the baker."""
+    place = orders.location_text(settings, order)
+    if order.location_pending:
+        place += f" (requested: {order.location_request})"
+    return place
+
+
 def flash(kind: str, text: str) -> None:
     st.session_state.flash = (kind, text)
 
@@ -432,7 +440,7 @@ with tab_orders:
         today = rules.local_today(settings, clock.now())
         date_range = st.date_input("Pickup between", value=(today - timedelta(days=14), today + timedelta(days=28)))
     with f4:
-        search = st.text_input("Search", placeholder="Name, phone, reference, notes")
+        search = st.text_input("Search", placeholder="Name, phone, reference, notes, location")
 
     start, end = date_range if isinstance(date_range, tuple) and len(date_range) == 2 else (None, None)
     with session_scope() as s:
@@ -459,9 +467,14 @@ with tab_orders:
                 "Payment": o.payment_status.value,
                 "Method": o.payment_method or "",
                 "Source": o.source.value,
+                "Location": location_cell(o),
                 "Notes": o.notes or "",
             }
             for o in shown
+        ]
+        waiting = [
+            (o.ref, o.customer.name if o.customer and o.customer.name else "walk-up", o.location_request)
+            for o in orders.pending_location_requests(s)
         ]
     open_value = sum(r["Total"] for r in rows if r["Status"] != "Cancelled")
     unpaid_value = sum(r["Total"] for r in rows if r["Payment"] == "unpaid" and r["Status"] != "Cancelled")
@@ -469,6 +482,12 @@ with tab_orders:
     m1.metric("Orders shown", len(rows))
     m2.metric("Value", f"${open_value:,.2f}")
     m3.metric("Unpaid", f"${unpaid_value:,.2f}")
+    if waiting:
+        st.warning(
+            "Pickup location requests waiting for you: "
+            + "; ".join(f"{ref} ({who}) wants {place}" for ref, who, place in waiting)
+            + ". Pick the order below to approve or decline."
+        )
     if rows:
         st.dataframe(
             pd.DataFrame(rows),
@@ -490,8 +509,25 @@ with tab_orders:
             summary = (
                 f"{order.ref}: {orders.describe_items(order)}, {formatting.format_money(order.total)}, "
                 f"pickup {orders.pickup_text(settings, order.pickup_date, window_label(order.pickup_window) if order.pickup_window else None)}"
+                f" at {orders.location_text(settings, order)}"
             )
+            requested = order.location_request if order.location_pending else None
         st.write(summary)
+        if requested:
+            st.info(f"The customer asked to pick up at {requested} instead. They get a text with your answer.")
+            note = st.text_input("Note for the customer (optional)", key=f"loc_note_{ref}")
+            a1, a2, _ = st.columns([1, 1, 4])
+            for col, approve, label in ((a1, True, "Approve location"), (a2, False, "Decline location")):
+                if col.button(label, key=f"loc_{'yes' if approve else 'no'}_{ref}"):
+                    try:
+                        with session_scope() as s:
+                            orders.decide_location_request(
+                                s, orders.find_order(s, ref), approve=approve, actor="baker", note=note or None
+                            )
+                        flash("success", f"{ref}: location {'approved' if approve else 'declined'}, customer texted.")
+                    except RuleError as exc:
+                        flash("error", str(exc))
+                    st.rerun()
         c1, c2, c3 = st.columns(3)
         with c1:
             new_status = st.selectbox(

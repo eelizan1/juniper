@@ -8,11 +8,28 @@
 | Pickup schedule | Monday and Wednesday 12 pm to 5 pm; Tuesday, Thursday and Friday 5 pm to 10 pm |
 | Order cutoff | 48 hours before the pickup window starts; no same-day orders |
 | Weekly loaf limit | Off. When set, caps total loaves across all orders in a Monday to Sunday week |
+| Pickup location | Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076 (`business.pickup_location`) |
 | Payment | Cash or Venmo (@Still_Jenna), paid at pickup |
 | Time zone | America/New_York |
 | Message templates | Confirmation and cancellation texts and emails |
 
-The pickup location in `config.yaml` is a placeholder.
+## Custom pickup locations need the baker's OK
+
+Every order is picked up at `business.pickup_location` unless the baker says otherwise. A customer can
+ask for another place when ordering or later (until the change deadline). The order is still placed
+right away, at the usual location, and:
+
+- the customer's confirmation text says the request is waiting for the baker;
+- the baker's order text and email show the requested place;
+- the baker approves or declines by texting the assistant ("approve the park pickup for J-4F7Q2K"),
+  or with the Approve and Decline buttons on the Orders tab, where waiting requests are listed;
+- the customer gets a text with her answer (and an optional note). Declined orders stay at the
+  usual location.
+
+Orders the baker enters or changes herself can name any place, with no approval step. Each order
+stores where it is picked up in `orders.location` (the usual location unless she set or approved
+another), plus the customer's request in `location_request` and her answer in `location_status`.
+Orders from before the column existed are filled in with the usual location on startup.
 
 ## Pickup availability is edited by the baker
 

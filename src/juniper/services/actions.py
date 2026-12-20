@@ -90,6 +90,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             payment_method=p.get("payment_method"),
             source=OrderSource.text,
             pickup_time=rules.parse_time(p.get("pickup_time")),
+            location_request=p.get("location_request"),
         )
         return {
             "status": "done",
@@ -118,6 +119,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             source=OrderSource.manual,
             enforce_schedule=False,
             pickup_time=rules.parse_time(p.get("pickup_time")),
+            location_request=p.get("location_request"),
         )
         if p.get("paid"):
             orders.mark_paid(session, order, actor=actor, method=p.get("payment_method"))
@@ -141,6 +143,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             notes=p.get("notes"),
             payment_method=p.get("payment_method"),
             pickup_time=rules.parse_time(p.get("pickup_time")),
+            location_request=p.get("location_request"),
         )
         return {"status": "done", "order_ref": order.ref, "new_total": str(order.total)}
 
@@ -155,6 +158,15 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
     if kind == "mark_paid":
         orders.mark_paid(session, order, actor=actor, method=p.get("method"))
         return {"status": "done", "order_ref": order.ref, "payment_status": "paid"}
+
+    if kind == "location_decision":
+        orders.decide_location_request(session, order, approve=bool(p["approve"]), actor=actor, note=p.get("note"))
+        return {
+            "status": "done",
+            "order_ref": order.ref,
+            "location_status": order.location_status.value,
+            "note": "The customer was texted the answer automatically.",
+        }
 
     if kind == "message_customer":
         orders.message_customer(session, p["phone"], p["body"], actor=actor)

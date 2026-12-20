@@ -583,3 +583,57 @@ def test_a_bad_date_refuses_the_whole_proposal(fresh_db, monkeypatch):
     )
     router.handle_admin("close Dec 1 and Dec 25")
     assert "Tuesday, December 1 is in the past" in errors(fake)[0]
+
+
+def test_customer_requests_a_pickup_place_and_the_baker_approves_it(fresh_db, monkeypatch):
+    ready_customer()
+    use(
+        monkeypatch,
+        [
+            [
+                tool(
+                    "propose_order",
+                    items=ORDER,
+                    pickup_date="2026-12-16",
+                    pickup_time="15:00",
+                    payment_method="cash",
+                    location_request="Roswell Area Park",
+                )
+            ],
+            [text("Shall I place it?")],
+        ],
+    )
+    router.handle_inbound(NEW, "2 white loaves wed dec 16 at 3pm, cash, can I get them at Roswell Area Park?")
+    with db.session_scope() as s:
+        summary = s.scalar(select(Conversation).where(Conversation.phone == NEW)).pending_action["summary"]
+        assert "at Ace Pickleball Club" in summary and "Pickup location request: Roswell Area Park" in summary
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("ignored")]])
+    router.handle_inbound(NEW, "yes")
+    with db.session_scope() as s:
+        ref = s.scalars(select(Order)).one().ref
+        assert "You asked to pick up at Roswell Area Park instead" in messages_of(s, NEW)[-1][1]
+
+    fake = use(
+        monkeypatch,
+        [
+            [tool("list_location_requests")],
+            [tool("propose_location_decision", order_ref=ref, approve=True)],
+            [text("Approve?")],
+        ],
+    )
+    router.handle_admin("approve the park pickup")
+    assert ref in fake.tool_results[0]["content"]
+    use(monkeypatch, [[tool("confirm_pending_action")], [text("Done.")]])
+    router.handle_admin("yes")
+    with db.session_scope() as s:
+        assert s.scalars(select(Order)).one().location == "Roswell Area Park"
+        assert "approved pickup at Roswell Area Park" in messages_of(s, NEW)[-1][1]
+
+
+def test_welcome_text_names_the_pickup_location(settings):
+    from juniper.agents import customer as customer_agent
+
+    assert (
+        "Pickup is at Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076. Custom pickup locations are available upon request."
+        in (customer_agent.welcome_text(settings, "Ana Lee"))
+    )

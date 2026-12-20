@@ -57,6 +57,7 @@ def _add_missing_columns(engine: Engine) -> None:
     from sqlalchemy import inspect, text
 
     inspector = inspect(engine)
+    added: set[str] = set()
     for table in Base.metadata.sorted_tables:
         if not inspector.has_table(table.name):
             continue
@@ -66,6 +67,26 @@ def _add_missing_columns(engine: Engine) -> None:
                 col_type = column.type.compile(dialect=engine.dialect)
                 with engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {col_type}"))
+                added.add(f"{table.name}.{column.name}")
+    if "orders.location" in added:
+        _fill_order_locations(engine)
+
+
+def _fill_order_locations(engine: Engine) -> None:
+    """Give orders made before the location column their pickup place: an approved request, else the usual one."""
+    from sqlalchemy import text
+
+    from juniper.config import get_settings
+
+    usual = get_settings().pickup_location or None
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE orders SET location = CASE WHEN location_status = 'approved' AND location_request IS NOT NULL "
+                "THEN location_request ELSE :usual END WHERE location IS NULL"
+            ),
+            {"usual": usual},
+        )
 
 
 def _lock_down_tables(engine: Engine) -> None:

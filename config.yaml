@@ -15,8 +15,13 @@ business:
     Sorry, I can only help with bread orders here: our menu, pickup times, and placing,
     changing or cancelling an order. If you'd like to reach the baker about something else,
     just reply BAKER and I'll pass your message along.
+  # Where customers pick up. Customers may ask for another place; the order keeps this location
+  # until the baker approves their request.
+  pickup_location:
+    name: Ace Pickleball Club
+    address: 1425 Market Blvd Ste 200, Roswell, GA 30076
   pickup_location_note: >-
-    Pickup is at the front porch. Text this number when you arrive.
+    Text this number when you arrive.
   # Order emails for the baker (new, changed and cancelled orders) go here. Blank turns them off.
   baker_email: junipersourdough@gmail.com
   payment_instructions: >-
@@ -91,9 +96,15 @@ orders:
 messages:
   confirmation_text: >-
     {business_name}: order {ref} {action}. {items}. Total {total}.
-    Pickup {pickup}. {payment_line}
+    Pickup {pickup} at {location}. {location_request_line} {payment_line}
   cancellation_text: >-
     {business_name}: order {ref} for {pickup} has been cancelled.
+  # Sent when the baker decides on a customer's request to pick up somewhere else.
+  location_approved_text: >-
+    {business_name}: the baker approved pickup at {requested_location} for order {ref}, {pickup}. {note_line}
+  location_declined_text: >-
+    {business_name}: sorry, the baker can't do pickup at {requested_location} for order {ref}.
+    Pickup stays at {location}, {pickup}. {note_line}
   confirmation_email_subject: "{business_name} order {ref} {action}"
   confirmation_email_body: |
     Hi {name},
@@ -104,6 +115,7 @@ messages:
 
     Total: {total}
     Pickup: {pickup}
+    Location: {location} {location_request_line}
     {location_line}
 
     {payment_line}
@@ -122,6 +134,7 @@ messages:
 
     Total: {total}
     Pickup: {pickup}
+    Location: {location} {location_request_line}
     Notes: {notes_or_none}
 
     {business_name}

@@ -72,6 +72,14 @@ class Settings:
     templates: dict[str, str] = field(default_factory=dict)
     # One-off days with no pickup (holidays, time off), with an optional note such as "Christmas".
     closed_dates: dict[date, str] = field(default_factory=dict)
+    # The usual pickup place. Customers may request another one, which the baker approves or declines.
+    pickup_location_name: str = ""
+    pickup_location_address: str = ""
+
+    @property
+    def pickup_location(self) -> str:
+        """The usual pickup place as one line, for example 'Ace Pickleball Club, 1425 Market Blvd ...'."""
+        return ", ".join(x for x in (self.pickup_location_name, self.pickup_location_address) if x)
 
     @property
     def customer_email_required(self) -> bool:
@@ -198,6 +206,9 @@ def load_settings(path: str | Path | None = None) -> Settings:
         schedule[WEEKDAYS.index(day.lower())] = window_key
 
     orders = raw["orders"]
+    location = business.get("pickup_location") or {}
+    if isinstance(location, str):  # a single line is fine too
+        location = {"address": location}
     return Settings(
         business_name=business["name"],
         timezone=ZoneInfo(business.get("timezone", "America/New_York")),
@@ -219,6 +230,8 @@ def load_settings(path: str | Path | None = None) -> Settings:
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
         closed_dates=_parse_closed_dates(raw.get("closed_dates")),
+        pickup_location_name=str(location.get("name") or "").strip(),
+        pickup_location_address=" ".join(str(location.get("address") or "").split()),
     )
 
 

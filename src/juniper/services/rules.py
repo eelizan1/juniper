@@ -272,6 +272,19 @@ def check_email(email: str) -> str:
     return email.lower()
 
 
+MAX_LOCATION_LENGTH = 200
+
+
+def check_location_request(place: str) -> str:
+    """A pickup place a customer asked for: an address or a named spot, on one line."""
+    place = " ".join((place or "").split())
+    if len(place) < 3:
+        raise RuleError("Ask the customer for the address or place they would like to pick up at.")
+    if len(place) > MAX_LOCATION_LENGTH:
+        raise RuleError(f"Keep the pickup place under {MAX_LOCATION_LENGTH} characters.")
+    return place
+
+
 def check_payment_method(settings: Settings, method: str | None) -> str | None:
     if method in (None, ""):
         return None

@@ -51,6 +51,12 @@ for that weekday from get_pickup_options, for example "Wednesday, December 23 or
 If they give the calendar date ("wed dec 23 at 3pm"), use it.
 - Pickup time: pass it as 24-hour HH:MM. It must fall inside that day's pickup window; if it does not, \
 say the window and ask for a time inside it.
+- Pickup location: orders are picked up at {pickup_location}. If the customer wants to pick up somewhere \
+else, they can request it: pass the place they gave as location_request (to propose_order, or to \
+propose_order_change for an existing order). The baker approves or declines each request and the customer \
+gets a text with her answer. Until then the order stays at the usual location, so never say a requested \
+place is approved or confirmed; say the baker will text them. location_request "" drops a request and \
+goes back to the usual location.
 - Payment method: one of {payment_methods}. Payment still happens at pickup; this records how they \
 plan to pay.
 - To place, change or cancel an order: call the matching propose_ tool, read the returned summary back \
@@ -96,6 +102,9 @@ def _menu(settings) -> dict:
             for m in settings.active_menu()
         ],
         "pickup_only": True,
+        "pickup_location": settings.pickup_location,
+        "pickup_location_note": settings.pickup_location_note,
+        "other_pickup_locations": "Customers can request another place; the baker approves or declines it.",
         "payment": settings.payment_instructions,
         "customizations_allowed": settings.allow_customizations,
         "order_notice": f"Orders close {settings.order_cutoff_hours} hours before the pickup window starts. No same-day orders.",
@@ -112,6 +121,8 @@ def welcome_text(settings, name: str | None, now=None) -> str:
             line += f" (choose {_or_list(item.variants)})"
         lines.append(line)
     lines.append("")
+    if settings.pickup_location:
+        lines.append(f"Pickup is at {settings.pickup_location}. Custom pickup locations are available upon request.")
     lines.append("Pickup hours:")
     lines.extend(f"- {line}" for line in rules.availability_lines(settings))
     closed = [
@@ -188,7 +199,13 @@ def order_view(settings, order) -> dict:
         "pickup": orders.pickup_text(settings, order.pickup_date, window.label if window else None, order.pickup_time),
         "notes": order.notes,
         "payment_method": order.payment_method,
+        "pickup_location": orders.location_text(settings, order),
     }
+    if order.location_request:
+        view["location_request"] = {
+            "place": order.location_request,
+            "status": order.location_status.value if order.location_status else None,
+        }
     if window is not None:
         view["change_deadline"] = formatting.format_datetime(rules.order_cutoff(settings, order.pickup_date), settings)
     return view
@@ -237,6 +254,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         pickup_time: str | None = None,
         payment_method: str | None = None,
         notes: str | None = None,
+        location_request: str | None = None,
     ) -> dict:
         c = customer()
         if not c.has_details:
@@ -249,18 +267,22 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         if not payment_method:
             raise RuleError(f"Ask how the customer will pay at pickup ({', '.join(settings.payment_methods)}) first.")
         rules.check_payment_method(settings, payment_method)
+        place = rules.check_location_request(location_request) if location_request else None
         quote = orders.quote_order(session, items, parse_date(pickup_date), pickup_time=at)
         q = quote.as_dict(settings)
         summary = (
             f"New order: {_item_text(quote)}. Total {q['total']}, paid at pickup by {payment_method}. "
-            f"Pickup {q['pickup']}." + (f" Notes: {notes}." if notes else "")
+            f"Pickup {q['pickup']} at {settings.pickup_location}." + (f" Notes: {notes}." if notes else "")
         )
+        if place:
+            summary += f" Pickup location request: {place} (the baker will approve or decline it by text)."
         payload = {
             "items": items,
             "pickup_date": quote.pickup_date.isoformat(),
             "pickup_time": at.strftime("%H:%M"),
             "notes": notes,
             "payment_method": payment_method,
+            "location_request": place,
         }
         return actions.propose(session, conv, "place_order", payload, summary)
 
@@ -276,6 +298,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         pickup_time: str | None = None,
         notes: str | None = None,
         payment_method: str | None = None,
+        location_request: str | None = None,
     ) -> dict:
         order = own_order(order_ref)
         rules.check_customer_can_modify(settings, order.status, order.pickup_date, clock.now())
@@ -294,6 +317,15 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             summary += f" Paying by {payment_method}."
         if notes is not None:
             summary += f" Notes: {notes or 'none'}."
+        if location_request is not None:
+            location_request = " ".join(location_request.split())
+            if location_request:
+                location_request = rules.check_location_request(location_request)
+                summary += (
+                    f" Pickup location request: {location_request} (the baker will approve or decline it by text)."
+                )
+            else:
+                summary += f" Pickup back at {settings.pickup_location}."
         payload = {
             "order_ref": order.ref,
             "items": items,
@@ -301,6 +333,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             "pickup_time": pickup_time,
             "notes": notes,
             "payment_method": payment_method,
+            "location_request": location_request,
         }
         return actions.propose(session, conv, "change_order", payload, summary)
 
@@ -377,6 +410,11 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                     "description": "How the customer said they will pay at pickup. Required: ask if unknown.",
                 },
                 "notes": {"type": "string", "description": "Customizations or requests"},
+                "location_request": {
+                    "type": "string",
+                    "description": "Only if the customer asked to pick up somewhere other than the usual location: "
+                    "the address or place they gave. Needs the baker's approval.",
+                },
             },
             propose_order,
             ["items", "pickup_date"],
@@ -398,6 +436,11 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                 "pickup_time": PICKUP_TIME_SCHEMA,
                 "notes": {"type": "string"},
                 "payment_method": {"type": "string", "enum": list(settings.payment_methods)},
+                "location_request": {
+                    "type": "string",
+                    "description": "A new pickup place the customer asked for (needs the baker's approval), "
+                    "or an empty string to go back to the usual location.",
+                },
             },
             propose_order_change,
             ["order_ref"],
@@ -464,6 +507,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
     system = SYSTEM_PROMPT.format(
         business_name=settings.business_name,
         details=orders.details_wanted(settings),
+        pickup_location=settings.pickup_location or "the usual pickup spot",
         payment_methods=", ".join(settings.payment_methods),
         date_context=date_context(settings),
         history_note=HISTORY_NOTE,
