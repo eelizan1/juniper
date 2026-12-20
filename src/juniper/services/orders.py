@@ -271,7 +271,7 @@ def create_order(
 ) -> Order:
     settings = get_settings()
     if source == OrderSource.text and not customer.has_details:
-        raise RuleError("We need the customer's full name and email before the first order.")
+        raise RuleError(f"We need the customer's {details_wanted(get_settings())} before the first order.")
     if notes and not settings.allow_customizations:
         notes = None
     quote = quote_order(session, items, pickup_date, enforce_schedule=enforce_schedule)
@@ -441,6 +441,11 @@ def bake_summary(session: Session, start: date, end: date) -> list[dict]:
 # ---------------------------------------------------------------- notifications
 
 
+def details_wanted(settings: Settings) -> str:
+    """What a new customer is asked for before their first order."""
+    return "full name and email" if settings.customer_email_required else "full name"
+
+
 def describe_items(order: Order) -> str:
     return ", ".join(f"{i.quantity} x {i.item_name}" + (f" ({i.variant})" if i.variant else "") for i in order.items)
 
@@ -469,7 +474,7 @@ def _template_values(settings: Settings, order: Order, action: str) -> dict:
 
 
 def notify_order_event(session: Session, order: Order, action: str, actor: str) -> None:
-    """Text and email the customer, and text the baker, about a new, changed or cancelled order."""
+    """Text (and optionally email) the customer, and text and email the baker, about an order event."""
     settings = get_settings()
     session.refresh(order, ["customer"])
     values = _template_values(settings, order, action)
@@ -490,12 +495,15 @@ def notify_order_event(session: Session, order: Order, action: str, actor: str) 
     if customer and customer.email and "email" in settings.confirmation_channels:
         send_email(session, customer.email, subject, body, order)
 
-    # Text the baker. New orders always notify her, including ones she entered by hand,
+    # Text and email the baker. New orders always notify her, including ones she entered by hand,
     # so every order shows up on her phone. Changes and cancellations she made herself do not.
     if action == "confirmed" or actor not in ("baker", "baker agent"):
         conversations.send_text(
             session, get_secrets().baker_phone, baker_order_text(order, action, values), author="system"
         )
+        if settings.baker_email:
+            subject, body = baker_order_email(settings, order, action, values)
+            send_email(session, settings.baker_email, subject, body, order)
 
 
 def baker_order_text(order: Order, action: str, values: dict) -> str:
@@ -510,6 +518,29 @@ def baker_order_text(order: Order, action: str, values: dict) -> str:
     if order.notes:
         text += f" Notes: {order.notes}"
     return text
+
+
+def baker_order_email(settings: Settings, order: Order, action: str, values: dict) -> tuple[str, str]:
+    """Subject and body of the order email for the baker."""
+    customer = order.customer
+    if action == "confirmed":
+        kind = "New manual order" if order.source == OrderSource.manual else "New order"
+    else:
+        kind = f"Order {action}"
+    email_values = {
+        **values,
+        "order_kind": kind,
+        "customer_name": (customer.name if customer else None) or "walk-up",
+        "customer_phone": (customer.phone if customer else None) or "none",
+        "customer_email": (customer.email if customer else None) or "none",
+        "notes_or_none": order.notes or "none",
+    }
+    t = settings.templates
+    subject = t.get("baker_email_subject", "{order_kind} {ref}: {customer_name}").format(**email_values)
+    body = t.get(
+        "baker_email_body", "{order_kind} {ref} from {customer_name}: {items}. Pickup {pickup}. Total {total}."
+    ).format(**email_values)
+    return " ".join(subject.split()), body
 
 
 def send_email(session: Session, to: str, subject: str, body: str, order: Order | None = None) -> None:

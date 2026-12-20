@@ -204,12 +204,34 @@ def test_new_customer_first_text_gets_the_greeting(fresh_db, monkeypatch, settin
     assert reply == settings.greeting
 
 
-def test_new_customer_is_asked_for_what_is_missing(fresh_db, monkeypatch):
+def test_new_customer_is_asked_for_what_is_missing(fresh_db, monkeypatch, customer_emails_on):
     use(monkeypatch, [[text("Hi!")]])
     router.handle_inbound(NEW, "hi")
     use(monkeypatch, [[tool("save_customer_details", name="Ana Lee")], [text("Nice to meet you!")]])
     reply = router.handle_inbound(NEW, "I'm Ana Lee")
     assert reply == "Thanks, Ana! What email address should we send your order confirmations to?"
+
+
+def test_new_customer_is_asked_for_name_only_while_emails_are_off(fresh_db, monkeypatch):
+    from juniper.config import get_settings
+
+    use(monkeypatch, [[text("Hi!")]])
+    first = router.handle_inbound(NEW, "hi")
+    assert first == get_settings().greeting
+    assert "email" not in first
+    use(monkeypatch, [[text("Sure, happy to help.")]])
+    assert router.handle_inbound(NEW, "what do you have?") == "Before we get started, could you tell me your full name?"
+
+
+def test_menu_follows_name_alone_while_emails_are_off(fresh_db, monkeypatch):
+    from juniper.agents import customer as customer_agent
+    from juniper.config import get_settings
+
+    use(monkeypatch, [[text("Hi!")]])
+    router.handle_inbound(NEW, "hi")
+    use(monkeypatch, [[tool("save_customer_details", name="Ana Lee")], [text("Got it, thanks.")]])
+    reply = router.handle_inbound(NEW, "I'm Ana Lee")
+    assert reply == customer_agent.welcome_text(get_settings(), "Ana Lee")
 
 
 def test_menu_and_nearest_pickup_dates_follow_name_and_email(fresh_db, monkeypatch):

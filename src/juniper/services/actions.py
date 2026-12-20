@@ -93,7 +93,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
         return {
             "status": "done",
             "order_ref": order.ref,
-            "note": "Confirmation text and email were sent automatically.",
+            "note": confirmation_note(),
         }
 
     if kind == "manual_order":
@@ -164,3 +164,10 @@ def _check_owner(session: Session, conv: Conversation, order) -> None:
     customer = orders.get_customer_by_phone(session, conv.phone)
     if customer is None or order.customer_id != customer.id:
         raise RuleError("No order with that reference was found for this phone number.")
+
+
+def confirmation_note() -> str:
+    """What the agent is told went out automatically after an order is placed."""
+    channels = get_settings().confirmation_channels
+    sent = " and ".join(name for name in ("text", "email") if name in channels)
+    return f"Confirmation {sent} sent automatically." if sent else "The order is saved."

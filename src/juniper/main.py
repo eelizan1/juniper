@@ -79,8 +79,10 @@ def _serve(args: argparse.Namespace) -> int:
     secrets = get_secrets()
     configure()
     messaging.sms()  # fail now, not on the first text, if the Twilio settings are incomplete
+    messaging.email()  # and the same for the Resend settings
     sms_mode = "Twilio" if secrets.twilio_sms_enabled else "simulator (ENABLE_SMS_TWILIO is off)"
-    print(f"SMS: {sms_mode}. Webhook: POST {secrets.public_base_url or ''}{WEBHOOK_PATH}")
+    email_mode = "Resend" if secrets.resend_email_enabled else "outbox only (ENABLE_EMAIL_RESEND is off)"
+    print(f"SMS: {sms_mode}. Email: {email_mode}. Webhook: POST {secrets.public_base_url or ''}{WEBHOOK_PATH}")
     uvicorn.run(create_app(secrets), host=args.host, port=args.port)
     return 0
 

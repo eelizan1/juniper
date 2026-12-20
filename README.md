@@ -9,18 +9,21 @@ conversations, and plain Python code decides every price, total, pickup window, 
 
 > Status: working MVP demo. By default text messages and email are simulated (a chat simulator and
 > an on-screen outbox), and the data lives in SQLite. Real SMS through Twilio can be turned on with
-> `ENABLE_SMS_TWILIO=true` (see [docs/twilio.md](docs/twilio.md)). Interfaces for a transactional email
-> service and Postgres are already in place.
+> `ENABLE_SMS_TWILIO=true` (see [docs/twilio.md](docs/twilio.md)), and real email through Resend
+> with `ENABLE_EMAIL_RESEND=true` (see [docs/resend.md](docs/resend.md)). Postgres is supported too.
 
 ## Features
 
 For customers
-- Order by text, with no app or account. First-time customers give their name and email once.
+- Order by text, with no app or account. First-time customers give their name once (and their email
+  too when customer emails are on).
 - Ask about the menu, prices, pickup days and availability.
 - Place, look up, change or cancel an order. Juniper reads back a summary and waits for a yes.
 - Only valid pickup slots are offered, at least 48 hours ahead, never the same day. If a date is
   too soon, Juniper suggests the next open dates.
-- Confirmation by text and email with items, total, pickup window and payment details.
+- Confirmation by text with items, total, pickup window and payment details. Customer emails are
+  off for now (`orders.confirmation_channels` in config.yaml); the baker gets an email for every
+  new, changed or cancelled order instead.
 
 For the baker
 - Text Juniper to list or search orders, move orders through their statuses, mark orders paid,
@@ -66,14 +69,14 @@ You can also text Juniper from the terminal with `juniper chat +15551234567`. Se
 In the Text simulator tab, choose who is texting.
 
 As a new customer:
-1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name and email.
-   Send them, and Juniper replies with the menu, prices and heat options, the nearest open pickup dates
+1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name.
+   Send it, and Juniper replies with the menu, prices and heat options, the nearest open pickup dates
    with their order-by times, and asks what you would like. These onboarding texts are written by code
    (`welcome_text` and `ask_details_text` in `agents/customer.py`), so they are the same in the simulator
    and over real SMS.
 2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates.
-3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the email
-   appears under "Emails sent", and the baker gets a text.
+3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the baker's
+   order email appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
 6. Ask for something out of scope, such as a wedding cake. Juniper hands the chat to the baker.
@@ -140,7 +143,7 @@ Render once real texting is on. Steps and the list of secrets are in [docs/deplo
 
 - Go live on real SMS: buy a Twilio number and finish A2P 10DLC registration (the code is in place,
   see [docs/twilio.md](docs/twilio.md)).
-- Confirmation emails through a transactional email service such as Resend or Postmark.
+- Customer confirmation emails from a verified domain (the Resend sender is in place).
 - Postgres (for example Supabase) with Alembic migrations.
 - A full baker web app with real authentication, payments and revenue history.
 - Bake planning and ingredient shopping suggestions.

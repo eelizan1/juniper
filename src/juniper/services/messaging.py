@@ -3,7 +3,8 @@
 Every message is recorded in the database by the conversation and notification code.
 A transport only delivers it. By default the SMS transport is the simulator (the Streamlit
 chat reads the messages table) and email goes to the outbox table (the Streamlit app shows
-it). Set ENABLE_SMS_TWILIO=true to send real texts through Twilio; see docs/twilio.md.
+it). Set ENABLE_SMS_TWILIO=true to send real texts through Twilio (docs/twilio.md), and
+ENABLE_EMAIL_RESEND=true to send real email through Resend (docs/resend.md).
 Tests and other callers can swap transports with set_transports().
 """
 
@@ -89,13 +90,44 @@ class TwilioSmsTransport:
             log.info("SMS to %s sent through Twilio, sid %s", to_phone, message.sid)
 
 
-class ResendEmailTransport:  # pragma: no cover - placeholder for production
-    def __init__(self, api_key: str, from_address: str):
+RESEND_API_URL = "https://api.resend.com/emails"
+
+
+class ResendEmailTransport:
+    """Sends plain-text email through the Resend API.
+
+    Unlike texts, a failed email is raised: send_email marks the outbox row failed and records it
+    in the audit log, and the order is kept either way.
+    """
+
+    def __init__(self, api_key: str, from_address: str, client: Any | None = None):
+        if client is None:
+            import httpx
+
+            client = httpx.Client(timeout=10.0)
+        self.client = client
         self.api_key = api_key
         self.from_address = from_address
 
     def deliver(self, to_address: str, subject: str, body: str) -> None:
-        raise NotImplementedError("Email delivery is not wired up in the MVP.")
+        response = self.client.post(
+            RESEND_API_URL,
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            json={"from": self.from_address, "to": [to_address], "subject": subject, "text": body},
+        )
+        if response.status_code >= 400:
+            log.error("Resend refused email to %s: status %s: %s", to_address, response.status_code, response.text)
+            raise RuntimeError(f"Resend refused the email (status {response.status_code}): {response.text[:300]}")
+        log.info("Email to %s sent through Resend, id %s", to_address, response.json().get("id"))
+
+
+def build_email_transport(secrets: Secrets) -> EmailTransport:
+    """The Resend transport when ENABLE_EMAIL_RESEND is true, otherwise the outbox only."""
+    if not secrets.resend_email_enabled:
+        return OutboxEmailTransport()
+    if not secrets.resend_api_key:
+        raise ValueError("ENABLE_EMAIL_RESEND=true needs the RESEND_API_KEY environment variable")
+    return ResendEmailTransport(secrets.resend_api_key, secrets.email_from)
 
 
 def build_sms_transport(secrets: Secrets) -> SmsTransport:
@@ -117,7 +149,7 @@ def build_sms_transport(secrets: Secrets) -> SmsTransport:
 
 
 _sms: SmsTransport | None = None  # built from the environment on first use
-_email: EmailTransport = OutboxEmailTransport()
+_email: EmailTransport | None = None  # built from the environment on first use
 
 
 def set_transports(sms: SmsTransport | None = None, email: EmailTransport | None = None) -> None:
@@ -138,4 +170,9 @@ def sms() -> SmsTransport:
 
 
 def email() -> EmailTransport:
+    global _email
+    if _email is None:
+        from juniper.config import get_secrets
+
+        _email = build_email_transport(get_secrets())
     return _email

@@ -63,14 +63,24 @@ class Settings:
     payment_methods: tuple[str, ...]
     allow_customizations: bool
     confirmation_channels: tuple[str, ...] = field(default=("text", "email"))
+    # Where order emails for the baker go. Blank turns them off.
+    baker_email: str = ""
     # Fixed reply when a customer's text is not about bread or orders.
     off_topic_reply: str = ""
     # How many of the nearest open pickup dates a new customer sees with the menu.
     welcome_pickup_options: int = 3
     templates: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def customer_email_required(self) -> bool:
+        """New customers are asked for an email only when they get confirmations by email."""
+        return "email" in self.confirmation_channels
+
     def active_menu(self) -> list[MenuItem]:
         return [m for m in self.menu.values() if m.active]
+
+
+DEFAULT_EMAIL_FROM = "Juniper Sourdough <onboarding@resend.dev>"
 
 
 @dataclass(frozen=True)
@@ -88,6 +98,12 @@ class Secrets:
     # Public URL the webhook is reached at (for example an ngrok or Render URL), used to check
     # Twilio's request signature when the app runs behind a proxy. Blank means the request URL.
     public_base_url: str = ""
+    # Real email through Resend. Off by default: emails stay in the outbox table.
+    resend_email_enabled: bool = False
+    resend_api_key: str = ""
+    # Sender address. Resend's test sender works without a domain, but only delivers to the
+    # email address the Resend account was created with.
+    email_from: str = DEFAULT_EMAIL_FROM
 
     @property
     def hosted(self) -> bool:
@@ -164,6 +180,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         payment_methods=tuple(orders.get("payment_methods", ["cash"])),
         allow_customizations=bool(orders.get("allow_customizations", True)),
         confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
+        baker_email=str(business.get("baker_email") or "").strip(),
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
         welcome_pickup_options=int(orders.get("welcome_pickup_options", 3)),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
@@ -200,6 +217,9 @@ def load_secrets() -> Secrets:
         twilio_auth_token=_env("TWILIO_AUTH_TOKEN", ""),
         twilio_phone_number=normalize_phone(twilio_number) if twilio_number else "",
         public_base_url=_env("PUBLIC_BASE_URL", "").rstrip("/"),
+        resend_email_enabled=_env_flag("ENABLE_EMAIL_RESEND"),
+        resend_api_key=_env("RESEND_API_KEY", ""),
+        email_from=_env("EMAIL_FROM", DEFAULT_EMAIL_FROM),
     )
 
 

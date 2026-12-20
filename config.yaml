@@ -5,9 +5,11 @@
 business:
   name: Juniper Sourdough
   timezone: America/New_York
+  # First reply to a new customer. Asks for the full name only while customer emails are off
+  # (orders.confirmation_channels); ask for an email too if you turn them back on.
   greeting: >-
     Hi, this is Juniper Sourdough! We bake small-batch sourdough for pickup.
-    Before we get started, could you tell me your full name and email address?
+    Before we get started, could you tell me your full name?
   # Sent instead of an AI answer when a customer's text is not about bread or orders.
   off_topic_reply: >-
     Sorry, I can only help with bread orders here: our menu, pickup times, and placing,
@@ -15,6 +17,8 @@ business:
     just reply BAKER and I'll pass your message along.
   pickup_location_note: >-
     Pickup is at the front porch. Text this number when you arrive.
+  # Order emails for the baker (new, changed and cancelled orders) go here. Blank turns them off.
+  baker_email: junipersourdough@gmail.com
   payment_instructions: >-
     Pay at pickup by cash, Venmo (@juniper-sourdough) or Zelle (orders@junipersourdough.example).
 
@@ -64,7 +68,9 @@ orders:
   weekly_loaf_limit: null
   # Optional sanity limit on loaves per order. null turns it off.
   max_items_per_order: null
-  confirmation_channels: [text, email]
+  # How customers hear about their orders: text, email, or both. Email is off for now;
+  # order emails go to the baker (business.baker_email) instead.
+  confirmation_channels: [text]
   payment_methods: [cash, venmo, zelle]
   allow_customizations: true
   # How many of the nearest open pickup dates a new customer is shown with the menu.
@@ -93,6 +99,21 @@ messages:
     {payment_line}
 
     Reply to our text number if you need anything.
+    {business_name}
+  baker_email_subject: "{order_kind} {ref}: {customer_name}, pickup {pickup}"
+  baker_email_body: |
+    {order_kind} {ref}
+
+    Customer: {customer_name}
+    Phone: {customer_phone}
+    Email: {customer_email}
+
+    {item_lines}
+
+    Total: {total}
+    Pickup: {pickup}
+    Notes: {notes_or_none}
+
     {business_name}
   cancellation_email_body: |
     Hi {name},

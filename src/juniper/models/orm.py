@@ -110,7 +110,10 @@ class Customer(Base):
 
     @property
     def has_details(self) -> bool:
-        return bool(self.name and self.email)
+        """Name on file, plus an email when customers get confirmations by email."""
+        from juniper.config import get_settings
+
+        return bool(self.name and (self.email or not get_settings().customer_email_required))
 
 
 class Order(Base):

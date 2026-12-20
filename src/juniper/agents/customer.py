@@ -35,8 +35,8 @@ Rules you must follow:
 Code decides all of these; you only relay what the tools return.
 - Only offer pickup dates the tools say are open. Pickup is the only option (no delivery). Payment is at pickup.
 - New customers are onboarded in a fixed order, and the app writes those texts itself: \
-(1) while their full name or email is missing, the app asks for what is missing; \
-(2) once both are saved, the app sends the menu with prices and options plus the nearest open pickup \
+(1) while their {details} is missing, the app asks for it; \
+(2) once it is saved, the app sends the menu with prices and options plus the nearest open pickup \
 dates, and asks what they would like to order. Your job during onboarding is to save any name and email \
 the customer gives with save_customer_details as soon as you see them, in the same turn. If they also \
 asked for a specific order in that message, go ahead and propose it.
@@ -113,6 +113,10 @@ def welcome_text(settings, name: str | None, now=None) -> str:
 
 def ask_details_text(settings, customer, first_contact: bool) -> str:
     """The fixed text that asks a new customer for whichever of full name and email is missing."""
+    if not settings.customer_email_required:
+        if first_contact:
+            return settings.greeting
+        return "Before we get started, could you tell me your full name?"
     if first_contact and not customer.name and not customer.email:
         return settings.greeting
     if customer.name and not customer.email:
@@ -203,7 +207,9 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
     ) -> dict:
         c = customer()
         if not c.has_details:
-            raise RuleError("Ask for the customer's full name and email and save them before placing an order.")
+            raise RuleError(
+                f"Ask for the customer's {orders.details_wanted(settings)} and save it before placing an order."
+            )
         rules.check_payment_method(settings, payment_method)
         quote = orders.quote_order(session, items, parse_date(pickup_date))
         q = quote.as_dict(settings)
@@ -394,7 +400,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
     had_details = customer.has_details
     first_contact = conversations.inbound_count(session, conv) <= 1
     if customer.has_details:
-        customer_line = f"{customer.name}, {customer.email}, {customer.phone}."
+        customer_line = ", ".join(x for x in (customer.name, customer.email, customer.phone) if x) + "."
     else:
         known = ", ".join(
             x for x in [customer.name and f"name {customer.name}", customer.email and f"email {customer.email}"] if x
@@ -402,12 +408,14 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
         customer_line = (
             f"New customer at {customer.phone}"
             + (f" ({known})" if known else "")
-            + ". Onboarding: save any full name and email in their message with save_customer_details now."
+            + f". Onboarding: save their {orders.details_wanted(settings)} from their message with "
+            "save_customer_details now."
         )
     pending = conv.pending_action
     pending_line = f"Waiting for the customer's yes on: {pending['summary']}" if pending else ""
     system = SYSTEM_PROMPT.format(
         business_name=settings.business_name,
+        details=orders.details_wanted(settings),
         date_context=date_context(settings),
         history_note=HISTORY_NOTE,
         done_context=done_context(actions.recent_done(session, conv)),
