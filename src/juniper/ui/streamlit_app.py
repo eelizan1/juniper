@@ -211,14 +211,14 @@ def render_messages(phone: str) -> None:
     for direction, author, body, sent_at in rows:
         if direction == Direction.inbound:
             with st.chat_message("user"):
-                st.write(body)
+                st.markdown(formatting.sms_as_markdown(body))
                 st.caption(local_time(sent_at))
         else:
             label = {"agent": "Juniper", "system": "Juniper (automatic)", "baker": "Baker via Juniper"}.get(
                 author, "Juniper"
             )
             with st.chat_message("assistant"):
-                st.write(body)
+                st.markdown(formatting.sms_as_markdown(body))
                 st.caption(f"{label}, {local_time(sent_at)}")
 
 
@@ -288,11 +288,11 @@ def render_admin_messages() -> None:
     for direction, body, sent_at in rows:
         if direction == Direction.inbound:
             with st.chat_message("user"):
-                st.write(body)
+                st.markdown(formatting.sms_as_markdown(body))
                 st.caption(f"You, {local_time(sent_at)}")
         else:
             with st.chat_message("assistant"):
-                st.write(body)
+                st.markdown(formatting.sms_as_markdown(body))
                 st.caption(f"Juniper, {local_time(sent_at)}")
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, time
 from decimal import Decimal
 
@@ -27,3 +28,21 @@ def format_datetime(moment: datetime, settings: Settings) -> str:
 
 def format_money(amount: Decimal) -> str:
     return f"${amount:,.2f}"
+
+
+_MARKDOWN_SPECIAL = re.compile(r"([\\`*_{}\[\]<>#+!|~$])")
+
+
+def sms_as_markdown(body: str) -> str:
+    """Show a text message in a Markdown view (the demo chat) exactly as a phone would.
+
+    Markdown joins single line breaks into one paragraph, reads "- " and "1." as lists and
+    "$10 ... $15" as math. Escape those and turn each line break into a hard break.
+    """
+    lines = []
+    for line in body.split("\n"):
+        line = _MARKDOWN_SPECIAL.sub(r"\\\1", line)
+        line = re.sub(r"^(\s*)-", r"\1\\-", line)
+        line = re.sub(r"^(\s*\d+)\.", r"\1\\.", line)
+        lines.append(line)
+    return "  \n".join(lines)
