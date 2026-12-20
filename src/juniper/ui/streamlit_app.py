@@ -50,8 +50,31 @@ if password_problem:
 # A reload starts a new Streamlit session, which forgets st.session_state. To stay signed in across
 # reloads, a successful login also sets a browser cookie holding an expiry time and an HMAC of it keyed
 # by the demo password. Changing JUNIPER_APP_PASSWORD signs everyone out.
+#
+# The cookie is read and written in the browser by a small component, not through st.context.cookies:
+# Streamlit Community Cloud's proxy drops custom cookies before they reach the app, so the server never
+# sees them there.
 AUTH_COOKIE = "juniper_auth"
 AUTH_DAYS = 7
+
+AUTH_COOKIE_JS = """
+export default function ({ data, setStateValue }) {
+    if (!data) return;
+    if (data.write) {
+        const secure = window.location.protocol === "https:" ? "; Secure" : "";
+        document.cookie = `${data.name}=${data.write.value}; Max-Age=${data.write.max_age}; Path=/; SameSite=Strict${secure}`;
+    }
+    if (data.read) {
+        const entry = document.cookie.split("; ").find((c) => c.startsWith(`${data.name}=`));
+        setStateValue("token", entry ? entry.slice(data.name.length + 1) : "");
+    }
+}
+"""
+
+_auth_cookie = st.components.v2.component("juniper_auth_cookie", js=AUTH_COOKIE_JS)
+
+# The cookie component has nothing to show, so its slot is hidden to keep it from adding a gap.
+st.html("<style>.st-key-auth_cookie_reader, .st-key-auth_cookie_writer { display: none; }</style>")
 
 
 def _auth_signature(expires: int) -> str:
@@ -73,29 +96,48 @@ def _auth_token_valid(token: str | None) -> bool:
 
 
 def _set_auth_cookie(value: str, max_age: int) -> None:
-    """Write the cookie from the browser. The HTML iframe shares the app's origin, so it can set it."""
-    script = (
-        "<script>"
-        "const secure = window.parent.location.protocol === 'https:' ? '; Secure' : '';"
-        f"window.parent.document.cookie = '{AUTH_COOKIE}={value}; Max-Age={max_age}; Path=/; SameSite=Strict' + secure;"
-        "</script>"
+    _auth_cookie(key="auth_cookie_writer", data={"name": AUTH_COOKIE, "write": {"value": value, "max_age": max_age}})
+
+
+# Until the first full run of a session has finished (after typing the password or after a reload with the
+# login cookie), the main area shows only a spinner: the CSS hides the tabs and headers next to it while the
+# sidebar stays usable. The overlay has no background of its own, so it shows the app's background in
+# light and dark themes. It is removed at the very end of the script, once every tab has loaded.
+LOADING_OVERLAY = """
+<style>
+[data-testid="stMain"]:has(.juniper-loading)
+    [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > :not(:has(.juniper-loading)) {
+    display: none;
+}
+.juniper-loading {
+    min-height: 70vh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem;
+    font-size: 1.1rem;
+}
+.juniper-loading-ring {
+    width: 48px; height: 48px; border-radius: 50%;
+    border: 4px solid rgba(128, 128, 128, 0.25); border-top-color: #ff4b4b;
+    animation: juniper-spin 0.8s linear infinite;
+}
+@keyframes juniper-spin { to { transform: rotate(360deg); } }
+</style>
+<div class="juniper-loading"><div class="juniper-loading-ring"></div><div>Loading the dashboard...</div></div>
+"""
+
+# A new session asks the browser for the login cookie. The first run has no answer yet, so it shows the
+# loading spinner instead of a login screen that would flash by; the component's answer starts the next
+# run. After "Log out" the logged_out flag keeps a cookie the browser has not cleared yet from signing the
+# user straight back in.
+if not st.session_state.get("authed"):
+    cookie = _auth_cookie(
+        key="auth_cookie_reader", data={"name": AUTH_COOKIE, "read": True}, on_token_change=lambda: None
     )
-    if hasattr(st, "iframe"):  # Streamlit 1.5x and later
-        st.iframe(script, height=1)
-    else:
-        import streamlit.components.v1 as components
-
-        components.html(script, height=0)
-
-
-# st.context.cookies is read once when the page loads, so after "Log out" the old cookie is still listed
-# until the next reload. The logged_out flag keeps it from signing the user straight back in.
-if (
-    not st.session_state.get("authed")
-    and not st.session_state.get("logged_out")
-    and _auth_token_valid(st.context.cookies.get(AUTH_COOKIE))
-):
-    st.session_state.authed = True
+    if not st.session_state.get("logged_out"):
+        if cookie.token is None:
+            st.html(LOADING_OVERLAY)
+            st.stop()
+        if _auth_token_valid(cookie.token):
+            st.session_state.authed = True
 
 # Right after login the first dashboard run queries the database for every tab, which can take a few
 # seconds on a remote database. Streamlit keeps the previous run's elements on the page, faded, until a
@@ -125,31 +167,6 @@ if not st.session_state.get("authed"):
     st.session_state.logged_out = False
     st.session_state.auth_cookie_cleared = False
     _set_auth_cookie(_auth_token(), AUTH_DAYS * 86400)
-
-# Until the first full run of a session has finished (after typing the password or after a reload with the
-# login cookie), the main area shows only a spinner: the CSS hides the tabs and headers next to it while the
-# sidebar stays usable. The overlay has no background of its own, so it shows the app's background in
-# light and dark themes. It is removed at the very end of the script, once every tab has loaded.
-LOADING_OVERLAY = """
-<style>
-[data-testid="stMain"]:has(.juniper-loading)
-    [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > :not(:has(.juniper-loading)) {
-    display: none;
-}
-.juniper-loading {
-    min-height: 70vh;
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem;
-    font-size: 1.1rem;
-}
-.juniper-loading-ring {
-    width: 48px; height: 48px; border-radius: 50%;
-    border: 4px solid rgba(128, 128, 128, 0.25); border-top-color: #ff4b4b;
-    animation: juniper-spin 0.8s linear infinite;
-}
-@keyframes juniper-spin { to { transform: rotate(360deg); } }
-</style>
-<div class="juniper-loading"><div class="juniper-loading-ring"></div><div>Loading the dashboard...</div></div>
-"""
 
 loading_slot = st.empty()
 if not st.session_state.get("dashboard_loaded"):
@@ -238,8 +255,12 @@ with st.sidebar:
 
 show_flash()
 
+# The key gives the tabs a stable identity across reruns. Without it, a rerun that changes what a tab
+# shows (picking "New customer number" in the simulator adds a phone field) sent the page back to the
+# first tab.
 tab_assistant, tab_chat, tab_orders, tab_calendar, tab_convos, tab_email, tab_audit = st.tabs(
-    ["Admin assistant", "Text simulator", "Orders", "Calendar", "Conversations", "Emails sent", "Audit log"]
+    ["Admin assistant", "Text simulator", "Orders", "Calendar", "Conversations", "Emails sent", "Audit log"],
+    key="main_tabs",
 )
 
 # ---------------------------------------------------------------- admin assistant
