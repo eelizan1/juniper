@@ -228,6 +228,12 @@ def price_items(settings: Settings, items: list[dict], allow_inactive: bool = Fa
     return priced
 
 
+def needs_approval(settings: Settings, loaf_count: int) -> bool:
+    """A customer order this big waits for the baker's approval (orders.approval_loaf_threshold)."""
+    limit = settings.approval_loaf_threshold
+    return bool(limit) and loaf_count > limit
+
+
 def check_weekly_limit(settings: Settings, loaves_already_booked: int, loaves_requested: int) -> None:
     limit = settings.weekly_loaf_limit
     if limit and loaves_already_booked + loaves_requested > limit:
@@ -238,6 +244,7 @@ def check_weekly_limit(settings: Settings, loaves_already_booked: int, loaves_re
 # ---------------------------------------------------------------- lifecycle
 
 ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
+    OrderStatus.PENDING_APPROVAL: {OrderStatus.CREATED, OrderStatus.CANCELLED},
     OrderStatus.CREATED: {OrderStatus.IN_PROGRESS, OrderStatus.CANCELLED},
     OrderStatus.IN_PROGRESS: {OrderStatus.COMPLETED, OrderStatus.CANCELLED},
     OrderStatus.COMPLETED: set(),
@@ -251,8 +258,9 @@ def check_transition(current: OrderStatus, new: OrderStatus) -> None:
 
 
 def check_customer_can_modify(settings: Settings, status: OrderStatus, pickup_date: date, now: datetime) -> None:
-    """Customers change or cancel on their own only while CREATED and before the cutoff."""
-    if status != OrderStatus.CREATED:
+    """Customers change or cancel on their own only while CREATED (or still waiting for the baker's
+    approval) and before the cutoff."""
+    if status not in (OrderStatus.CREATED, OrderStatus.PENDING_APPROVAL):
         raise RuleError(
             f"This order is {status.value.replace('_', ' ').lower()}, so changes have to go through the baker."
         )

@@ -92,6 +92,13 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             pickup_time=rules.parse_time(p.get("pickup_time")),
             location_request=p.get("location_request"),
         )
+        if order.awaiting_approval:
+            return {
+                "status": "waiting_for_baker_approval",
+                "order_ref": order.ref,
+                "note": "The order is saved but not confirmed: it is over the usual loaf count and waits for the "
+                "baker's approval. The customer was texted that automatically and will get a text with her answer.",
+            }
         return {
             "status": "done",
             "order_ref": order.ref,
@@ -145,7 +152,11 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             pickup_time=rules.parse_time(p.get("pickup_time")),
             location_request=p.get("location_request"),
         )
-        return {"status": "done", "order_ref": order.ref, "new_total": str(order.total)}
+        result = {"status": "done", "order_ref": order.ref, "new_total": str(order.total)}
+        if order.awaiting_approval:
+            result["order_status"] = order.status.value
+            result["note"] = "The order now waits for the baker's approval; the customer was texted that."
+        return result
 
     if kind == "cancel_order":
         orders.cancel_order(session, order, actor=actor, by_customer=by_customer, reason=p.get("reason"))
@@ -165,6 +176,15 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             "status": "done",
             "order_ref": order.ref,
             "location_status": order.location_status.value,
+            "note": "The customer was texted the answer automatically.",
+        }
+
+    if kind == "order_approval":
+        orders.decide_order_approval(session, order, approve=bool(p["approve"]), actor=actor, note=p.get("note"))
+        return {
+            "status": "done",
+            "order_ref": order.ref,
+            "order_status": order.status.value,
             "note": "The customer was texted the answer automatically.",
         }
 

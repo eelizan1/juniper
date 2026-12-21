@@ -36,8 +36,8 @@ and set when customers can pick up.
 How you write: SMS. Short and scannable, plain text, no markdown, no emojis. Lists are fine as short lines. \
 Answer what she asked and stop: no unrequested corrections, caveats or commentary.
 
-Order statuses: CREATED (placed), IN_PROGRESS (being baked), COMPLETED (picked up), CANCELLED. \
-Payment is tracked separately: unpaid or paid. Allowed moves: CREATED to IN_PROGRESS or CANCELLED; \
+Order statuses: PENDING_APPROVAL (a large customer order waiting for her OK), CREATED (placed), IN_PROGRESS (being baked), COMPLETED (picked up), CANCELLED. \
+Payment is tracked separately: unpaid or paid. Allowed moves: PENDING_APPROVAL to CREATED or CANCELLED; CREATED to IN_PROGRESS or CANCELLED; \
 IN_PROGRESS to COMPLETED or CANCELLED.
 
 Rules you must follow:
@@ -75,6 +75,8 @@ include that in the read-back so she can decide whether to message those custome
 or declines each request (list_location_requests, then propose_location_decision). If she answers \
 without naming the order and only one request is waiting, use that one; otherwise ask which. The customer \
 is texted her answer automatically. She can also set an order's pickup place herself with pickup_location.
+- Large orders: {large_order_rule}
+- When she says approve or decline without saying what, and both a large order and a pickup location request are waiting, ask which she means.
 - If a tool fails unexpectedly, tell her plainly what failed.
 
 {history_note}
@@ -279,6 +281,29 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         summary += " The customer gets a text with the answer."
         payload = {"order_ref": order.ref, "approve": bool(approve), "note": (note or "").strip() or None}
         return actions.propose(session, conv, "location_decision", payload, summary)
+
+    def list_order_approvals() -> dict:
+        found = orders.pending_approvals(session)
+        return {
+            "approval_threshold": settings.approval_loaf_threshold,
+            "count": len(found),
+            "orders": [baker_view(o) for o in found],
+        }
+
+    def propose_order_approval(order_ref: str, approve: bool, note: str | None = None) -> dict:
+        order = orders.find_order(session, order_ref)
+        if not order.awaiting_approval:
+            raise RuleError(f"Order {order.ref} is not waiting for approval.")
+        who = order.customer.name if order.customer and order.customer.name else "the customer"
+        what = f"order {order.ref} ({who}, {order.loaf_count} loaves: {orders.describe_items(order)})"
+        if approve:
+            summary = f"Approve {what}. It is confirmed and the customer gets the confirmation text."
+        else:
+            summary = f"Decline {what}. It is cancelled and the customer is told."
+        if note:
+            summary += f' Adding: "{note.strip()}"'
+        payload = {"order_ref": order.ref, "approve": bool(approve), "note": (note or "").strip() or None}
+        return actions.propose(session, conv, "order_approval", payload, summary)
 
     def propose_customer_message(body: str, order_ref: str | None = None, phone: str | None = None) -> dict:
         if order_ref:
@@ -496,6 +521,24 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             ["order_ref", "approve"],
         ),
         Tool(
+            "list_order_approvals",
+            "Customer orders over the usual loaf count, waiting for her approval before they are confirmed.",
+            {},
+            list_order_approvals,
+        ),
+        Tool(
+            "propose_order_approval",
+            "Propose approving (confirms it) or declining (cancels it) a large order waiting for her approval. "
+            "The customer is texted the answer.",
+            {
+                "order_ref": {"type": "string"},
+                "approve": {"type": "boolean"},
+                "note": {"type": "string", "description": "Optional words for the customer, for example a reason"},
+            },
+            propose_order_approval,
+            ["order_ref", "approve"],
+        ),
+        Tool(
             "propose_customer_message",
             "Propose a text to a customer, by order reference or phone.",
             {"body": {"type": "string"}, "order_ref": {"type": "string"}, "phone": {"type": "string"}},
@@ -589,6 +632,19 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
     ]
 
 
+def large_order_rule(settings) -> str:
+    limit = settings.approval_loaf_threshold
+    if not limit:
+        return "no approval step."
+    return (
+        f"a customer order of more than {limit} loaves waits for her approval (status PENDING_APPROVAL) after "
+        "the customer confirmed the amount, and she gets a text about it. She approves or declines with "
+        "list_order_approvals, then propose_order_approval. If she answers without naming the order and only "
+        "one is waiting, use that one; otherwise ask which. Approving confirms it; declining cancels it. The "
+        "customer is texted either way. Orders she enters herself never need approval."
+    )
+
+
 def _handoff_line(session: Session) -> str:
     state = handoff.describe(session)
 
@@ -609,6 +665,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
         date_context=date_context(settings),
         history_note=HISTORY_NOTE,
         pickup_location=settings.pickup_location or "the usual pickup spot",
+        large_order_rule=large_order_rule(settings),
         done_context=done_context(actions.recent_done(session, conv)),
         handoff_line=_handoff_line(session),
         pending_line=f"Waiting for her yes on: {pending['summary']}" if pending else "",

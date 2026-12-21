@@ -54,6 +54,8 @@ class UTCDateTime(TypeDecorator):
 
 
 class OrderStatus(str, enum.Enum):
+    # A customer's order over orders.approval_loaf_threshold loaves, waiting for the baker's OK.
+    PENDING_APPROVAL = "PENDING_APPROVAL"
     CREATED = "CREATED"
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
@@ -161,6 +163,10 @@ class Order(Base):
     @property
     def loaf_count(self) -> int:
         return sum(i.quantity for i in self.items)
+
+    @property
+    def awaiting_approval(self) -> bool:
+        return self.status == OrderStatus.PENDING_APPROVAL
 
     @property
     def location_pending(self) -> bool:

@@ -80,6 +80,8 @@ class Settings:
     # The usual pickup place. Customers may request another one, which the baker approves or declines.
     pickup_location_name: str = ""
     pickup_location_address: str = ""
+    # A customer order with more loaves than this waits for the baker's approval. None turns it off.
+    approval_loaf_threshold: int | None = None
 
     @property
     def pickup_location(self) -> str:
@@ -230,6 +232,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         same_day_orders=bool(orders.get("same_day_orders", False)),
         weekly_loaf_limit=orders.get("weekly_loaf_limit"),
         max_items_per_order=orders.get("max_items_per_order"),
+        approval_loaf_threshold=_optional_int(orders.get("approval_loaf_threshold")),
         payment_methods=tuple(orders.get("payment_methods", ["cash"])),
         payment_method_labels={str(k): str(v) for k, v in (orders.get("payment_method_labels") or {}).items()},
         allow_customizations=bool(orders.get("allow_customizations", True)),
@@ -244,6 +247,13 @@ def load_settings(path: str | Path | None = None) -> Settings:
         pickup_location_name=str(location.get("name") or "").strip(),
         pickup_location_address=" ".join(str(location.get("address") or "").split()),
     )
+
+
+def _optional_int(value) -> int | None:
+    """A whole number from config.yaml, or None when it is blank or null."""
+    if value is None or str(value).strip() == "":
+        return None
+    return int(value)
 
 
 def _display_phone(value) -> str:
