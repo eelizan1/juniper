@@ -402,13 +402,27 @@ with tab_chat:
     labels = {"baker": "Baker"}
     labels.update({phone: f"{name or 'New customer'} ({phone})" for phone, name in known})
     labels["new"] = "New customer number"
-    if "next_sender" in st.session_state:  # a new number just texted: switch to it
-        st.session_state["sender_choice"] = st.session_state.pop("next_sender")
-    if st.session_state.get("sender_choice") not in labels:
-        st.session_state.pop("sender_choice", None)
+    # "sender" holds who is texting. The picker's key changes whenever a label does: the browser keeps
+    # showing a selected option's old label ("New customer") after a name is saved, so a fresh widget
+    # is the reliable way to show "Bob Ross".
+    if st.session_state.get("sender") not in labels:
+        st.session_state["sender"] = "baker"
+    picker_key = "sender_choice_" + hashlib.sha256(repr(sorted(labels.items())).encode()).hexdigest()[:12]
+
+    def _pick_sender() -> None:
+        st.session_state["sender"] = st.session_state[picker_key]
+
     col_a, col_b = st.columns([2, 1])
     with col_a:
-        choice = st.selectbox("Texting as", list(labels), format_func=labels.get, key="sender_choice")
+        choice = st.selectbox(
+            "Texting as",
+            list(labels),
+            index=list(labels).index(st.session_state["sender"]),
+            format_func=labels.get,
+            key=picker_key,
+            on_change=_pick_sender,
+        )
+    st.session_state["sender"] = choice
     if choice == "baker":
         phone = secrets.baker_phone
     elif choice == "new":
@@ -439,7 +453,7 @@ with tab_chat:
         with st.spinner("Juniper is typing..."):
             router.handle_inbound(phone, prompt)
         if choice == "new":
-            st.session_state["next_sender"] = phone  # keep texting as this customer
+            st.session_state["sender"] = phone  # keep texting as this customer
         st.rerun()
 
 # ---------------------------------------------------------------- orders
