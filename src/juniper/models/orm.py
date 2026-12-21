@@ -193,6 +193,8 @@ class Conversation(Base):
     handoff: Mapped[bool] = mapped_column(Boolean, default=False)
     # When the handoff started or the baker last replied in it. It ends by itself 24 hours later.
     handoff_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # When the customer replied HANDOFF and is waiting for the baker to accept. Cleared on her answer.
+    handoff_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # An action the agent proposed and is waiting for a yes on. Code only runs it after
     # the person has replied in a later message (see juniper/actions.py).
     pending_action: Mapped[dict | None] = mapped_column(JsonType)

@@ -1,21 +1,24 @@
-"""Handing a customer's chat to the baker and back.
+"""Connecting a customer with the baker, and giving the chat back to Juniper.
 
-1. Start: the customer asks for the baker (or says yes to the off-topic reply's offer). Juniper tells
-   them the baker will text back and sends the baker their own words.
-2. While open: Juniper stays quiet with that customer and forwards each of their texts to the baker.
-   Whatever the baker writes back for them is sent at once, signed with her name (no confirm step).
-   Several customers can be handed off at once. Each gets their own alert, and while more than one
-   chat is open she starts a reply with the customer's name ("Ana: ..."); if she does not, the baker
-   agent asks who it is for rather than guess.
-3. End: the baker says she is done (the customer is told Juniper is back), or 24 hours pass after the
-   handoff started or her last reply, and Juniper answers the customer's next text as usual.
+1. Offer: when a customer needs a person (or sends something off topic), Juniper offers
+   "Reply HANDOFF to speak with Jenna". Juniper never starts a handoff on its own.
+2. Request: the customer replies HANDOFF. Code, not the model, catches the keyword. The baker gets
+   "{customer} requested to speak with you. Accept handoff?" and the customer is told she was asked.
+   Until she answers, Juniper keeps helping the customer as usual.
+3. Accept or decline: she answers yes or no. On yes both sides get "You're now connected to ...".
+   On no the customer is told she is not available and stays with Juniper.
+4. Connected: Juniper stays quiet with that customer and forwards their texts to the baker. Her
+   replies go out at once, signed with her name (no confirm step). With several chats open she starts
+   a reply with the customer's name ("Ana: ..."); if she does not, the baker agent asks who it is for.
+5. End: she texts "end" and the customer is told Juniper is back. As a safety net, a chat she forgets
+   to end goes back to Juniper 24 hours after her last reply.
 
-Juniper's own errors never start a handoff: the customer gets an apology, the baker an alert, and
-Juniper tries again on the next text.
+Juniper's own errors never start a handoff: the customer gets an apology, the baker an alert.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -29,11 +32,33 @@ from juniper.utils import clock
 from juniper.utils.phone import normalize_phone
 
 HANDOFF_HOURS = 24
-# How far back to look for the customer's words to forward when a handoff starts.
+# How far back to look for the customer's words to show the baker with a request.
 RECENT_WORDS = timedelta(hours=1)
 RECENT_TEXTS = 3
 
-BACK_WITH_JUNIPER = "You're back with Juniper. Text me anytime about orders."
+KEYWORD = re.compile(r"^\s*hand\s*-?\s*off\s*[.!]*\s*$", re.IGNORECASE)
+
+
+def _baker() -> str:
+    return get_settings().baker_label
+
+
+def _baker_cap() -> str:
+    label = _baker()
+    return label[:1].upper() + label[1:]
+
+
+def offer_text() -> str:
+    """The line Juniper adds when a customer needs a person."""
+    return f"Reply HANDOFF to speak with {_baker()}."
+
+
+def back_text() -> str:
+    return f"{_baker_cap()} has left the chat. You're back with Juniper, so text me anytime about orders."
+
+
+def is_request(body: str | None) -> bool:
+    return bool(body and KEYWORD.match(body))
 
 
 def _who(session: Session, phone: str) -> str:
@@ -41,106 +66,195 @@ def _who(session: Session, phone: str) -> str:
     return f"{customer.name} ({phone})" if customer and customer.name else phone
 
 
-def _first_name(session: Session, phone: str) -> str:
+def first_name(session: Session, phone: str) -> str:
     customer = orders.get_customer_by_phone(session, phone)
     return customer.name.split()[0] if customer and customer.name else phone
 
 
-def customer_words(session: Session, conv: Conversation) -> list[str]:
+def customer_words(session: Session, conv: Conversation, *, skip_keyword: bool = False) -> list[str]:
     """The customer's last few texts from the past hour (at least their latest one), oldest first."""
     rows = session.scalars(
         select(Message)
         .where(Message.conversation_id == conv.id, Message.direction == Direction.inbound)
         .order_by(Message.sent_at.desc())
-        .limit(RECENT_TEXTS)
+        .limit(RECENT_TEXTS + 1)
     ).all()
+    if skip_keyword:
+        rows = [m for m in rows if not is_request(m.body)]
+    rows = rows[:RECENT_TEXTS]
     if not rows:
         return []
     cutoff = rows[0].sent_at - RECENT_WORDS
     return [m.body for m in reversed(rows) if m.sent_at >= cutoff]
 
 
-def start(session: Session, phone: str, *, actor: str, reason: str) -> None:
-    """Hand the chat to the baker and send her the customer's own words."""
-    phone = normalize_phone(phone)
-    orders.set_handoff(session, phone, True, actor=actor, reason=reason)
-    conv = conversations.get_or_create_conversation(session, phone)
-    words = " / ".join(f'"{w}"' for w in customer_words(session, conv)) or "(no text)"
-    others = [c for c in open_handoffs(session) if c.phone != phone]
-    if others:
-        # Several customers at once: each gets their own alert, and her reply needs to say who it is for.
-        first = _first_name(session, phone)
-        how = (
-            f"You have {len(others) + 1} chats open, so start your reply with their name, "
-            f'for example "{first}: ...". Say "done with {first}" when you\'re finished.'
-        )
-    else:
-        how = "Reply here and I'll text them your words, signed with your name. Say done when you're finished."
-    orders.alert_baker(session, f"{_who(session, phone)} wants to reach you. They said: {words}\n{how}")
+# ---------------------------------------------------------------- state
 
 
-def customer_reply_text() -> str:
-    """What the customer is told when their chat is handed to the baker."""
-    return f"Thanks! I've passed your message to {get_settings().baker_label}, who will text you back here soon."
+def _fresh(at) -> bool:
+    return at is not None and clock.now() - at < timedelta(hours=HANDOFF_HOURS)
 
 
-def is_expired(conv: Conversation) -> bool:
-    if not conv.handoff or conv.handoff_at is None:
-        return False
-    return clock.now() - conv.handoff_at >= timedelta(hours=HANDOFF_HOURS)
+def is_connected(conv: Conversation) -> bool:
+    return bool(conv.handoff) and (conv.handoff_at is None or _fresh(conv.handoff_at))
 
 
-def forward(session: Session, conv: Conversation, body: str) -> bool:
-    """Called for each customer text. Returns True when the baker has the chat and the text went to her.
+def is_requested(conv: Conversation) -> bool:
+    return not conv.handoff and _fresh(conv.handoff_requested_at)
 
-    An expired handoff ends quietly here, so Juniper answers this text as usual.
-    """
-    if not conv.handoff:
-        return False
-    if conv.handoff_at is None:  # a handoff from before handoffs expired: start its clock now
-        conv.handoff_at = clock.now()
-    if is_expired(conv):
-        orders.set_handoff(session, conv.phone, False, actor="system", reason=f"{HANDOFF_HOURS} hours passed")
-        return False
-    orders.alert_baker(session, f"{_who(session, conv.phone)}: {body}")
-    return True
+
+def _customer_convs(session: Session) -> list[Conversation]:
+    return list(
+        session.scalars(
+            select(Conversation).where(
+                Conversation.role == ConversationRole.customer,
+                (Conversation.handoff.is_(True)) | (Conversation.handoff_requested_at.is_not(None)),
+            )
+        ).all()
+    )
 
 
 def open_handoffs(session: Session) -> list[Conversation]:
-    rows = session.scalars(
-        select(Conversation).where(Conversation.handoff.is_(True), Conversation.role == ConversationRole.customer)
-    ).all()
-    return [c for c in rows if not is_expired(c)]
+    return [c for c in _customer_convs(session) if is_connected(c)]
 
 
-def describe_open(session: Session) -> list[dict]:
-    """Open handoffs for the baker agent: who, and their latest words."""
-    out = []
-    for conv in open_handoffs(session):
-        words = customer_words(session, conv)
-        out.append(
-            {"customer": _who(session, conv.phone), "phone": conv.phone, "last_said": words[-1] if words else ""}
+def pending_requests(session: Session) -> list[Conversation]:
+    return [c for c in _customer_convs(session) if is_requested(c)]
+
+
+def describe(session: Session) -> dict:
+    """Connected chats and waiting requests, for the baker agent."""
+
+    def row(conv):
+        words = customer_words(session, conv, skip_keyword=True)
+        return {"customer": _who(session, conv.phone), "phone": conv.phone, "last_said": words[-1] if words else ""}
+
+    return {
+        "connected": [row(c) for c in open_handoffs(session)],
+        "waiting": [row(c) for c in pending_requests(session)],
+    }
+
+
+def _pick(convs: list[Conversation], phone: str | None, what: str) -> str:
+    if phone:
+        return normalize_phone(phone)
+    if len(convs) == 1:
+        return convs[0].phone
+    if not convs:
+        raise RuleError(f"There is no {what}.")
+    raise RuleError(f"More than one {what}: ask her which customer she means.")
+
+
+# ---------------------------------------------------------------- customer side
+
+
+def handle_customer_text(session: Session, conv: Conversation, body: str) -> tuple[bool, str | None]:
+    """Run the handoff part of a customer's text before any agent.
+
+    Returns (handled, reply). handled means Juniper's agent must not answer this text; reply is what
+    to text the customer, if anything.
+    """
+    if conv.handoff:
+        if conv.handoff_at is None:  # connected before handoffs could expire: start the clock now
+            conv.handoff_at = clock.now()
+        if is_connected(conv):
+            orders.alert_baker(session, f"{_who(session, conv.phone)}: {body}")
+            return True, None
+        orders.set_handoff(session, conv.phone, False, actor="system", reason=f"{HANDOFF_HOURS} hours passed")
+    if is_request(body):
+        if is_requested(conv):
+            return True, f"I've already asked {_baker()}. I'll let you know as soon as she accepts."
+        request(session, conv)
+        return True, (
+            f"I've asked {_baker()} to join this chat. I'll let you know when you're connected. "
+            "Until then I can still help with orders."
         )
-    return out
+    return False, None
 
 
-def reply(session: Session, phone: str, body: str, *, actor: str) -> str:
-    """Send the baker's words to a customer whose chat she has, signed. Returns the text sent."""
+def request(session: Session, conv: Conversation) -> None:
+    conv.handoff_requested_at = clock.now()
+    session.flush()
+    orders.audit(session, "customer", "handoff_requested", phone=conv.phone)
+    words = customer_words(session, conv, skip_keyword=True)
+    said = f' They said: "{words[-1]}"' if words else ""
+    waiting = pending_requests(session)
+    if len(waiting) + len(open_handoffs(session)) > 1:
+        name = first_name(session, conv.phone)
+        how = f'Reply "yes {name}" or "no {name}".'
+    else:
+        how = "Reply yes or no."
+    orders.alert_baker(
+        session, f"{_who(session, conv.phone)} requested to speak with you.{said}\nAccept handoff? {how}"
+    )
+
+
+# ---------------------------------------------------------------- baker side
+
+
+def accept(session: Session, phone: str | None, *, actor: str) -> str:
+    """Connect the baker with a waiting customer. Returns the text for the baker."""
+    phone = _pick(pending_requests(session), phone, "handoff request waiting")
+    conv = conversations.get_conversation(session, phone)
+    if conv is None or not is_requested(conv):
+        raise RuleError(f"{phone} has not asked for a handoff.")
+    conv.handoff_requested_at = None
+    orders.set_handoff(session, phone, True, actor=actor, reason="baker accepted")
+    conversations.send_text(session, phone, f"You're now connected to {_baker()}.", author="system")
+    return (
+        f"You're now connected to {_who(session, phone)}. Your texts go to them, signed with your name. "
+        "Text end when you're done."
+    )
+
+
+def decline(session: Session, phone: str | None, *, actor: str) -> str:
+    phone = _pick(pending_requests(session), phone, "handoff request waiting")
+    conv = conversations.get_conversation(session, phone)
+    if conv is None or not is_requested(conv):
+        raise RuleError(f"{phone} has not asked for a handoff.")
+    conv.handoff_requested_at = None
+    session.flush()
+    orders.audit(session, actor, "handoff_declined", phone=phone)
+    conversations.send_text(
+        session,
+        phone,
+        f"Sorry, {_baker()} isn't available right now. I can still help with orders, "
+        "or reply HANDOFF to try again later.",
+        author="system",
+    )
+    return f"Declined. {_who(session, phone)} stays with Juniper."
+
+
+def connect(session: Session, phone: str, *, actor: str) -> str:
+    """The baker joins a customer's chat herself, without a request."""
     phone = normalize_phone(phone)
     conv = conversations.get_conversation(session, phone)
-    if conv is None or not conv.handoff or is_expired(conv):
-        raise RuleError(f"{phone} is not handed off to the baker. Use propose_customer_message instead.")
+    if conv is None:
+        raise RuleError(f"No conversation with {phone}.")
+    conv.handoff_requested_at = None
+    orders.set_handoff(session, phone, True, actor=actor)
+    conversations.send_text(session, phone, f"You're now connected to {_baker()}.", author="system")
+    return f"You're now connected to {_who(session, phone)}. Text end when you're done."
+
+
+def reply(session: Session, phone: str | None, body: str, *, actor: str) -> str:
+    """Send the baker's words to a connected customer, signed. Returns the text sent."""
+    phone = _pick(open_handoffs(session), phone, "connected chat")
+    conv = conversations.get_conversation(session, phone)
+    if conv is None or not is_connected(conv):
+        raise RuleError(f"{phone} is not connected to the baker. Use propose_customer_message instead.")
     orders.message_customer(session, phone, body, actor=actor)
     conv.handoff_at = clock.now()
     session.flush()
     return orders.signed(get_settings(), body)
 
 
-def end(session: Session, phone: str, *, actor: str) -> None:
-    """Give the chat back to Juniper and tell the customer."""
-    phone = normalize_phone(phone)
+def end(session: Session, phone: str | None, *, actor: str) -> str:
+    """Give the chat back to Juniper and tell the customer. Returns the text for the baker."""
+    phone = _pick(open_handoffs(session), phone, "connected chat")
     conv = conversations.get_conversation(session, phone)
     if conv is None or not conv.handoff:
-        return
+        raise RuleError(f"{phone} is not connected to the baker.")
     orders.set_handoff(session, phone, False, actor=actor)
-    conversations.send_text(session, phone, BACK_WITH_JUNIPER, author="system")
+    conversations.send_text(session, phone, back_text(), author="system")
+    return f"Disconnected. Juniper is back with {_who(session, phone)}."

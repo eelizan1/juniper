@@ -31,13 +31,14 @@ agent and every other number is a customer.
   carries it out after the person has sent another message, and checks the rules again at that
   point, so a cutoff that passed in the meantime still blocks it.
 - **Customers only see their own orders.** Orders are looked up by the sender's phone number.
-- **A person is always one step away.** When a customer asks for the baker, needs something Juniper
-  cannot handle, or says yes to the off-topic reply's offer, the chat is handed to her in one step
-  and she gets the customer's own words. Juniper stays quiet with that customer and forwards their
-  texts. Her replies go straight out, signed with her name, with no confirm step. The chat comes
-  back to Juniper when she says she is done (the customer is told) or 24 hours after her last
-  reply. If Juniper itself fails, the customer gets an apology and the baker an alert, but there
-  is no handoff: Juniper answers their next text. See `juniper.services.handoff`.
+- **A person is one reply away.** When a customer needs the baker (or sends something off topic),
+  Juniper offers "Reply HANDOFF to speak with Jenna". Juniper never starts a handoff itself. On
+  HANDOFF the baker is asked "Accept handoff?". When she says yes, both sides are told they are
+  connected; Juniper then stays quiet with that customer, forwards their texts to her, and sends her
+  replies straight out, signed with her name. She texts "end" to give the chat back, and the customer
+  is told Juniper is back (or it ends 24 hours after her last reply, as a safety net). If Juniper
+  itself fails, the customer gets an apology and the baker an alert, with no handoff. See
+  `juniper.services.handoff`.
 - **Everything is logged.** Every action is written to the audit log with before and after values.
 
 ## Order lifecycle

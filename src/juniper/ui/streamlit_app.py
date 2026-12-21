@@ -412,10 +412,13 @@ with tab_chat:
 
     with session_scope() as s:
         conv = conversations.get_conversation(s, phone)
-        handoff = bool(conv and conv.handoff)
+        handoff = bool(conv and handoffs.is_connected(conv))
+        requested = bool(conv and handoffs.is_requested(conv))
         pending = conv.pending_action if conv else None
     if handoff:
-        st.info("The baker has taken over this chat. Juniper forwards texts to her and stays quiet.")
+        st.info("Connected to the baker. Juniper forwards texts to her and stays quiet until she ends the chat.")
+    elif requested:
+        st.info("Waiting for the baker to accept the handoff. Juniper keeps helping in the meantime.")
     if pending:
         st.caption(f"Waiting for confirmation: {pending['summary']}")
 
@@ -776,7 +779,7 @@ def render_conversations() -> None:
         left, right = st.columns([1, 2])
         with left:
             labels = {
-                r["phone"]: f"{r['name']} ({r['phone']})" + (" - baker has taken over" if r["handoff"] else "")
+                r["phone"]: f"{r['name']} ({r['phone']})" + (" - connected to the baker" if r["handoff"] else "")
                 for r in listing
             }
             # Keyed by phone, not by position, so a new conversation jumping to the top of the list on a
@@ -787,12 +790,12 @@ def render_conversations() -> None:
             if sel["role"] == "customer":
                 t1, t2 = st.columns([1, 1])
                 with t1:
-                    take = st.toggle("Baker has taken over", value=sel["handoff"], key=f"handoff_{sel['phone']}")
+                    take = st.toggle("Connected to the baker", value=sel["handoff"], key=f"handoff_{sel['phone']}")
                     if take != sel["handoff"]:
                         with session_scope() as s:
-                            if take:
-                                orders.set_handoff(s, sel["phone"], True, actor="baker")
-                            else:  # tells the customer Juniper is back
+                            if take:  # both tell the customer
+                                handoffs.connect(s, sel["phone"], actor="baker")
+                            else:
                                 handoffs.end(s, sel["phone"], actor="baker")
                         st.rerun()
             with st.container(height=480):

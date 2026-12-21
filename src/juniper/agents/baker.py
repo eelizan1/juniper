@@ -50,15 +50,19 @@ availability changes, which take several days or dates in one proposal.
 with list_orders and ask if it is ambiguous.
 - Messages to customers are sent from the Juniper number, signed with her name. Draft them in a friendly \
 voice and confirm the text first (propose_customer_message), except replies in a handoff (below).
-- Handoffs: when a customer needs her, Juniper texts her their words and stays quiet in that chat, \
-forwarding their texts to her. When she writes something meant for a customer with an open handoff, \
-send it at once with reply_to_customer: her exact words, no read-back, no confirm. If more than one \
-handoff is open, she starts a reply with the customer's name ("Ana: ..."): send it to that customer and \
-leave the name prefix out of the text. If it is not clear who it is for, ask her (list the open chats by \
-name) and send nothing yet. A question or task for you (orders, hours, \
-counts) is not a reply. When she says she is done with a customer, call end_handoff; the customer is \
-told Juniper is back. A handoff also ends by itself 24 hours after her last reply. She can take over \
-a chat herself with start_handoff.
+- Handoffs: a customer who replies HANDOFF asks to speak with her, and the app texts her \
+"... requested to speak with you. Accept handoff?". When she answers yes, call accept_handoff; no, \
+call decline_handoff. Use the waiting request she names ("yes Ana"); with only one waiting, a plain yes or \
+no is for it. If she also has a proposal waiting for a yes, ask which she means. After accept, reply with \
+the tool's text.
+- While connected, Juniper stays quiet with that customer and forwards their texts to her. When she \
+writes something meant for a connected customer, send it at once with reply_to_customer: her exact \
+words, no read-back, no confirm. With more than one chat connected she starts a reply with the \
+customer's name ("Ana: ..."): send it to that customer and leave the name prefix out. If it is not clear \
+who it is for, ask her (list the chats by name) and send nothing yet. A question or task for you \
+(orders, hours, counts) is not a reply.
+- When she says end, done or disconnect for a customer, call end_handoff and reply with the tool's text; \
+the customer is told Juniper is back. She can also join a customer's chat herself with connect_customer.
 - A manual order needs a payment method (how the customer pays or will pay). If she did not say, ask \
 before proposing it. A pickup time is optional; record it when she gives one.
 - Pickup availability (weekly hours, closed dates, order notice) is hers to change. Use get_availability \
@@ -288,29 +292,20 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         return actions.propose(session, conv, "message_customer", {"phone": phone, "body": body.strip()}, summary)
 
     def reply_to_customer(body: str, phone: str | None = None) -> dict:
-        if not phone:
-            open_ = handoff.open_handoffs(session)
-            if len(open_) != 1:
-                raise RuleError("Say which customer this is for." if open_ else "No customer chat is handed off.")
-            phone = open_[0].phone
         sent = handoff.reply(session, phone, body, actor=ACTOR)
-        return {"sent_to": normalize_phone(phone), "text": sent}
+        return {"sent": sent}
 
-    def start_handoff(phone: str) -> dict:
-        phone = normalize_phone(phone)
-        if conversations.get_conversation(session, phone) is None:
-            raise RuleError(f"No conversation with {phone}.")
-        orders.set_handoff(session, phone, True, actor=ACTOR)
-        return {"phone": phone, "handoff": True, "meaning": "Juniper stays quiet in that chat and forwards texts here"}
+    def accept_handoff(phone: str | None = None) -> dict:
+        return {"tell_her": handoff.accept(session, phone, actor=ACTOR)}
+
+    def decline_handoff(phone: str | None = None) -> dict:
+        return {"tell_her": handoff.decline(session, phone, actor=ACTOR)}
+
+    def connect_customer(phone: str) -> dict:
+        return {"tell_her": handoff.connect(session, phone, actor=ACTOR)}
 
     def end_handoff(phone: str | None = None) -> dict:
-        if not phone:
-            open_ = handoff.open_handoffs(session)
-            if len(open_) != 1:
-                raise RuleError("Say which customer you are done with." if open_ else "No customer chat is handed off.")
-            phone = open_[0].phone
-        handoff.end(session, phone, actor=ACTOR)
-        return {"phone": normalize_phone(phone), "handoff": False, "customer_told": handoff.BACK_WITH_JUNIPER}
+        return {"tell_her": handoff.end(session, phone, actor=ACTOR)}
 
     def get_availability() -> dict:
         return availability.describe(availability.load(session), clock.now(), settings)
@@ -508,23 +503,37 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         ),
         Tool(
             "reply_to_customer",
-            "Send her words to a customer whose chat is handed off to her, right away and signed. "
-            "phone may be left out when only one handoff is open.",
+            "Send her words to a connected customer, right away and signed. "
+            "phone may be left out when only one chat is connected.",
             {"body": {"type": "string"}, "phone": {"type": "string"}},
             reply_to_customer,
             ["body"],
         ),
         Tool(
-            "start_handoff",
-            "Take over a customer's chat: Juniper stays quiet there and forwards their texts to her.",
+            "accept_handoff",
+            "She said yes to a customer's HANDOFF request: connect them. phone may be left out when only one "
+            "request is waiting.",
             {"phone": {"type": "string"}},
-            start_handoff,
+            accept_handoff,
+        ),
+        Tool(
+            "decline_handoff",
+            "She said no to a customer's HANDOFF request: the customer stays with Juniper and is told. phone "
+            "may be left out when only one request is waiting.",
+            {"phone": {"type": "string"}},
+            decline_handoff,
+        ),
+        Tool(
+            "connect_customer",
+            "She wants to join a customer's chat herself, without a request.",
+            {"phone": {"type": "string"}},
+            connect_customer,
             ["phone"],
         ),
         Tool(
             "end_handoff",
-            "Give a customer's chat back to Juniper and tell the customer. "
-            "phone may be left out when only one handoff is open.",
+            "She is done with a connected customer: give the chat back to Juniper and tell the customer. "
+            "phone may be left out when only one chat is connected.",
             {"phone": {"type": "string"}},
             end_handoff,
         ),
@@ -580,11 +589,15 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
 
 
 def _handoff_line(session: Session) -> str:
-    open_ = handoff.describe_open(session)
-    if not open_:
-        return "Open handoffs: none."
-    lines = [f'- {h["customer"]}, last said: "{h["last_said"]}"' for h in open_]
-    return "Open handoffs (her replies go to these customers):\n" + "\n".join(lines)
+    state = handoff.describe(session)
+
+    def lines(rows):
+        return "\n".join(f'- {h["customer"]}, last said: "{h["last_said"]}"' for h in rows) or "- none"
+
+    return (
+        f"Handoff requests waiting for her yes or no:\n{lines(state['waiting'])}\n"
+        f"Connected chats (her replies go to these customers):\n{lines(state['connected'])}"
+    )
 
 
 def respond(session: Session, conv: Conversation) -> AgentReply:

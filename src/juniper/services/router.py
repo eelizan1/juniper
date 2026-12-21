@@ -38,8 +38,11 @@ def handle_inbound(phone: str, body: str) -> str | None:
         role = conv.role
         if role == ConversationRole.customer:
             orders.get_or_create_customer(session, phone)
-            if handoff.forward(session, conv, body):
-                return None  # the baker has this chat: the text went to her
+            handled, reply = handoff.handle_customer_text(session, conv, body)
+            if handled:  # forwarded to the baker, or a HANDOFF request: no agent turn
+                if reply:
+                    conversations.send_text(session, phone, reply, author="system")
+                return reply
 
     error: Exception | None = None
     try:
