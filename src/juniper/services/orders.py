@@ -518,17 +518,29 @@ def mark_unpaid(session: Session, order: Order, *, actor: str) -> Order:
     return order
 
 
+def signed(settings: Settings, body: str) -> str:
+    """A text from the baker, signed with her name so customers know it is her and not Juniper."""
+    body = body.strip()
+    name = settings.baker_name
+    if not name or body.lower().rstrip(" .!").endswith(name.lower()):
+        return body
+    return f"{body}\n- {name}"
+
+
 def message_customer(session: Session, phone: str, body: str, *, actor: str) -> None:
+    """Text a customer as the baker, from the Juniper number, signed with her name."""
     body = body.strip()
     if not body:
         raise RuleError("The message is empty.")
-    conversations.send_text(session, phone, body, author="baker")
+    conversations.send_text(session, phone, signed(get_settings(), body), author="baker")
     audit(session, actor, "customer_messaged", phone=normalize_phone(phone), body=body)
 
 
 def set_handoff(session: Session, phone: str, on: bool, *, actor: str, reason: str | None = None) -> None:
+    """Turn the baker's takeover of a customer's chat on or off. See services/handoff.py for the flow."""
     conv = conversations.get_or_create_conversation(session, phone)
     conv.handoff = on
+    conv.handoff_at = clock.now() if on else None
     conv.pending_action = None
     session.flush()
     audit(session, actor, "handoff_on" if on else "handoff_off", phone=conv.phone, reason=reason)

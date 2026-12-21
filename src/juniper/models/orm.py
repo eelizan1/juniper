@@ -189,7 +189,10 @@ class Conversation(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     phone: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     role: Mapped[ConversationRole] = mapped_column(_enum(ConversationRole))
+    # True while the baker has a customer's chat: Juniper forwards their texts to her and stays quiet.
     handoff: Mapped[bool] = mapped_column(Boolean, default=False)
+    # When the handoff started or the baker last replied in it. It ends by itself 24 hours later.
+    handoff_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # An action the agent proposed and is waiting for a yes on. Code only runs it after
     # the person has replied in a later message (see juniper/actions.py).
     pending_action: Mapped[dict | None] = mapped_column(JsonType)

@@ -11,7 +11,19 @@
 | Pickup location | Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076 (`business.pickup_location`) |
 | Payment | Cash or Venmo (@Still_Jenna), paid at pickup |
 | Time zone | America/New_York |
+| Baker name | Jenna (`business.baker_name`). Signs her texts to customers ("- Jenna") |
+| Off-topic reply | Declines politely and offers to pass the message to the baker on a YES (`business.off_topic_reply`) |
 | Message templates | Confirmation and cancellation texts and emails |
+
+## Reaching the baker
+
+A customer reaches the baker in one step: by asking for her, with a request Juniper cannot handle, or
+by replying YES to the off-topic reply. Juniper tells them she will text back and sends her their own
+words. While the chat is hers, Juniper forwards the customer's texts to her and stays quiet. What she
+texts back goes to the customer right away, signed with `business.baker_name`, with no confirm step.
+When several chats are open she starts a reply with the customer's name ("Ana: ..."), and Juniper
+asks if it cannot tell who a reply is for. The chat goes back to Juniper when she says "done" (the
+customer is told) or 24 hours after her last reply.
 
 ## Custom pickup locations need the baker's OK
 

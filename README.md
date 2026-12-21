@@ -29,8 +29,9 @@ For the baker
 - Text Juniper to list or search orders, move orders through their statuses, mark orders paid,
   enter orders by hand, see how many loaves to bake, or send a customer a message.
 - A text on her phone for every new order, and for changes and cancellations made by customers.
-- Take over any customer conversation and reply as herself. Juniper also hands a chat to her when
-  it is unsure or something fails.
+- Customers reach her in one step. Juniper sends her their words, and whatever she texts back goes
+  straight to them, signed with her name. Juniper takes the chat back when she says done, or after
+  24 hours.
 - A web view with an orders table, a pickup calendar, every conversation, sent emails and an
   audit log of every action.
 
@@ -59,7 +60,7 @@ juniper demo
 
 Open http://localhost:8501, enter the demo password (`juniper` unless you set
 `JUNIPER_APP_PASSWORD`), and click "Load sample data" in the sidebar. Without an API key the app
-still runs, but every chat message falls back to a baker handoff.
+still runs, but every chat message gets an apology and the baker an alert.
 
 You can also text Juniper from the terminal with `juniper chat +15551234567`. See
 [docs/development.md](docs/development.md) for every command.
@@ -82,9 +83,11 @@ As a new customer:
    order email appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
-6. Ask for something out of scope, such as a wedding cake. Juniper hands the chat to the baker.
+6. Ask for something out of scope, such as a wedding cake. Juniper hands the chat to the baker and
+   texts her your words. Pick "Baker" and reply; your text reaches the customer signed "- Jenna".
+   Say "done" to give the chat back to Juniper.
 7. Ask something unrelated to bread, such as "write me a poem". Juniper sends the fixed
-   `business.off_topic_reply` from config.yaml, which says to reply BAKER to reach the baker.
+   `business.off_topic_reply` from config.yaml, which offers to pass your message on if you reply YES.
 
 As the baker, open the Admin assistant tab (or pick "Baker" in the Text simulator to text Juniper as
 her phone). The Admin assistant is the same baker agent in its own chat, kept apart from her texts and

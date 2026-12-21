@@ -31,6 +31,7 @@ from juniper.models import (
 )
 from juniper.models.database import reset_database, session_scope
 from juniper.services import availability, conversations, orders, router, rules
+from juniper.services import handoff as handoffs
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
 from juniper.utils.phone import format_phone, normalize_phone
@@ -789,17 +790,25 @@ def render_conversations() -> None:
                     take = st.toggle("Baker has taken over", value=sel["handoff"], key=f"handoff_{sel['phone']}")
                     if take != sel["handoff"]:
                         with session_scope() as s:
-                            orders.set_handoff(s, sel["phone"], take, actor="baker")
+                            if take:
+                                orders.set_handoff(s, sel["phone"], True, actor="baker")
+                            else:  # tells the customer Juniper is back
+                                handoffs.end(s, sel["phone"], actor="baker")
                         st.rerun()
             with st.container(height=480):
                 render_messages(sel["phone"])
             if sel["role"] == "customer":
                 with st.form(f"reply_{sel['phone']}", clear_on_submit=True):
-                    text = st.text_area("Reply as the baker (sent from the Juniper number)", height=80)
+                    text = st.text_area(
+                        "Reply as the baker (sent from the Juniper number, signed with her name)", height=80
+                    )
                     if st.form_submit_button("Send"):
                         try:
                             with session_scope() as s:
-                                orders.message_customer(s, sel["phone"], text, actor="baker")
+                                if sel["handoff"]:  # also keeps the handoff open another 24 hours
+                                    handoffs.reply(s, sel["phone"], text, actor="baker")
+                                else:
+                                    orders.message_customer(s, sel["phone"], text, actor="baker")
                             flash("success", "Sent.")
                         except RuleError as exc:
                             flash("error", str(exc))

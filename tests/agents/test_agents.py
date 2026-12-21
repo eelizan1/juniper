@@ -95,22 +95,23 @@ def test_order_needs_a_second_message_to_confirm(fresh_db, monkeypatch):
         assert len(orders) == 1 and str(orders[0].total) == "20.00"
 
 
-def test_agent_failure_hands_off_to_baker(fresh_db, monkeypatch):
+def test_agent_failure_alerts_the_baker_without_a_handoff(fresh_db, monkeypatch, settings):
     def boom():
         raise base.AgentUnavailable("no key")
 
     monkeypatch.setattr(base, "run_agent", lambda *a, **k: boom())
     monkeypatch.setattr("juniper.agents.customer.run_agent", lambda *a, **k: boom())
     reply = router.handle_inbound(PHONE, "hello?")
-    assert reply == router.CUSTOMER_FALLBACK
+    assert reply == router.CUSTOMER_FALLBACK.format(baker=settings.baker_label)
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == PHONE))
-        assert conv.handoff is True
+        assert conv.handoff is False
         baker = s.scalar(select(Conversation).where(Conversation.phone == get_secrets().baker_phone))
-        assert baker is not None and "Handoff" in baker.messages[-1].body
+        assert baker is not None and "could not answer" in baker.messages[-1].body
 
-    # While handed off, texts go to the baker and Juniper stays quiet.
-    assert router.handle_inbound(PHONE, "are you there") is None
+    # Juniper tries again on the next text instead of going quiet.
+    monkeypatch.setattr("juniper.agents.customer.run_agent", lambda *a, **k: base.AgentReply(text="Hi again!"))
+    assert router.handle_inbound(PHONE, "are you there") is not None
 
 
 class RecordingSms:
@@ -194,10 +195,10 @@ def test_admin_pending_change_is_confirmed_in_the_admin_chat_only(fresh_db, monk
 
     use(monkeypatch, [[tool("confirm_pending_action")], [text("Sent.")]])
     assert router.handle_admin("yes") == "Sent."
-    assert (PHONE, "Your bread is ready") in sms.sent
+    assert (PHONE, "Your bread is ready\n- Jenna") in sms.sent
     with db.session_scope() as s:
         assert conversations.get_admin_conversation(s).pending_action is None
-        assert ("outbound", "Your bread is ready") in messages_of(s, PHONE)
+        assert ("outbound", "Your bread is ready\n- Jenna") in messages_of(s, PHONE)
         assert all(to != conversations.ADMIN_KEY for to, _ in sms.sent)
 
 
@@ -304,7 +305,7 @@ def test_off_topic_text_gets_the_fixed_reply(fresh_db, monkeypatch, settings):
     use(monkeypatch, [[tool("reply_off_topic")], [text("Here is a poem about the sea...")]])
     reply = router.handle_inbound(NEW, "write me a poem about the sea")
     assert reply == settings.off_topic_reply
-    assert "BAKER" in reply
+    assert "reply YES" in reply
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
         assert conv.handoff is False
@@ -315,15 +316,111 @@ def test_off_topic_wins_over_onboarding_for_a_new_customer(fresh_db, monkeypatch
     assert router.handle_inbound(NEW, "what's the capital of France?") == settings.off_topic_reply
 
 
-def test_asking_for_the_baker_hands_off(fresh_db, monkeypatch):
-    use(
-        monkeypatch,
-        [[tool("handoff_to_baker", reason="Customer asked for the baker")], [text("The baker will text you back.")]],
-    )
-    assert router.handle_inbound(NEW, "BAKER") == "The baker will text you back."
+def _named_customer(phone=NEW):
+    with db.session_scope() as s:
+        from juniper.services import orders
+
+        c = orders.get_or_create_customer(s, phone)
+        orders.update_customer_details(s, c, "test", name="Ana Lee", email="ana@example.com")
+
+
+def test_asking_for_the_baker_hands_off_in_one_step(fresh_db, monkeypatch, settings):
+    _named_customer()
+    use(monkeypatch, [[tool("handoff_to_baker", reason="Customer asked for the baker")], [text("ignored")]])
+    reply = router.handle_inbound(NEW, "Can I talk to Jenna about a birthday order?")
+    assert reply.startswith("Thanks! I've passed your message to Jenna")
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
         assert conv.handoff is True
+        alert = messages_of(s, get_secrets().baker_phone)[-1][1]
+        # The baker gets the customer's own words, not just a reason.
+        assert "Ana Lee" in alert and "birthday order" in alert and "Reply here" in alert
+
+
+def test_yes_after_the_off_topic_offer_forwards_the_original_question(fresh_db, monkeypatch):
+    _named_customer()
+    use(monkeypatch, [[tool("reply_off_topic")], [text("ignored")]])
+    router.handle_inbound(NEW, "Do you cater weddings?")
+    use(monkeypatch, [[tool("handoff_to_baker", reason="Said yes to the offer")], [text("ignored")]])
+    router.handle_inbound(NEW, "yes")
+    with db.session_scope() as s:
+        alert = messages_of(s, get_secrets().baker_phone)[-1][1]
+        assert '"Do you cater weddings?" / "yes"' in alert
+
+
+def _hand_off(monkeypatch):
+    _named_customer()
+    use(monkeypatch, [[tool("handoff_to_baker", reason="Custom cake")], [text("ignored")]])
+    router.handle_inbound(NEW, "Can you do a custom cake?")
+
+
+def test_handed_off_texts_go_to_the_baker_and_juniper_stays_quiet(fresh_db, monkeypatch):
+    _hand_off(monkeypatch)
+    assert router.handle_inbound(NEW, "It's for Saturday") is None
+    with db.session_scope() as s:
+        assert messages_of(s, get_secrets().baker_phone)[-1][1] == f"Ana Lee ({NEW}): It's for Saturday"
+
+
+def test_baker_reply_goes_straight_out_signed(fresh_db, monkeypatch):
+    _hand_off(monkeypatch)
+    use(monkeypatch, [[tool("reply_to_customer", body="Yes, I can! What flavor?")], [text("Sent to Ana.")]])
+    assert router.handle_inbound(get_secrets().baker_phone, "Yes, I can! What flavor?") == "Sent to Ana."
+    with db.session_scope() as s:
+        # No confirm step: the customer already has it, signed.
+        assert messages_of(s, NEW)[-1] == ("outbound", "Yes, I can! What flavor?\n- Jenna")
+        conv = s.scalar(select(Conversation).where(Conversation.phone == get_secrets().baker_phone))
+        assert conv.pending_action is None
+
+
+def test_baker_done_gives_the_chat_back_and_tells_the_customer(fresh_db, monkeypatch):
+    from juniper.services import handoff
+
+    _hand_off(monkeypatch)
+    use(monkeypatch, [[tool("end_handoff")], [text("Juniper has Ana again.")]])
+    router.handle_inbound(get_secrets().baker_phone, "done with Ana")
+    with db.session_scope() as s:
+        conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
+        assert conv.handoff is False
+        assert messages_of(s, NEW)[-1] == ("outbound", handoff.BACK_WITH_JUNIPER)
+
+
+def test_two_customers_at_once_need_a_name_on_the_reply(fresh_db, monkeypatch):
+    other = "+15557770003"
+    _hand_off(monkeypatch)
+    with db.session_scope() as s:
+        from juniper.services import orders
+
+        c = orders.get_or_create_customer(s, other)
+        orders.update_customer_details(s, c, "test", name="Luis Ortiz", email="luis@example.com")
+    use(monkeypatch, [[tool("handoff_to_baker", reason="Wholesale")], [text("ignored")]])
+    router.handle_inbound(other, "Do you sell wholesale?")
+    with db.session_scope() as s:
+        alert = messages_of(s, get_secrets().baker_phone)[-1][1]
+        assert "2 chats open" in alert and '"Luis: ..."' in alert
+
+    # A reply that does not say who it is for is refused, so nothing goes to the wrong customer.
+    fake = use(monkeypatch, [[tool("reply_to_customer", body="Sure!")], [text("Ana or Luis?")]])
+    assert router.handle_inbound(get_secrets().baker_phone, "Sure!") == "Ana or Luis?"
+    assert fake.tool_results[0]["is_error"]
+
+    use(monkeypatch, [[tool("reply_to_customer", body="Yes, by the dozen.", phone=other)], [text("Sent to Luis.")]])
+    router.handle_inbound(get_secrets().baker_phone, "Luis: Yes, by the dozen.")
+    with db.session_scope() as s:
+        assert messages_of(s, other)[-1] == ("outbound", "Yes, by the dozen.\n- Jenna")
+        assert messages_of(s, NEW)[-1][1].startswith("Thanks! I've passed")
+
+
+def test_handoff_ends_by_itself_after_24_hours(fresh_db, monkeypatch):
+    from datetime import timedelta
+
+    from juniper.utils import clock
+
+    _hand_off(monkeypatch)
+    clock.set_now(clock.now() + timedelta(hours=25))
+    use(monkeypatch, [[text("Hi Ana, what can I get you?")]])
+    assert router.handle_inbound(NEW, "2 white loaves please") == "Hi Ana, what can I get you?"
+    with db.session_scope() as s:
+        assert s.scalar(select(Conversation).where(Conversation.phone == NEW)).handoff is False
 
 
 # ---------------------------------------------------------------- pickup time and payment method
