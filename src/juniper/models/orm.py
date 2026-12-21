@@ -191,7 +191,7 @@ class Conversation(Base):
     role: Mapped[ConversationRole] = mapped_column(_enum(ConversationRole))
     # True while the baker has a customer's chat: Juniper forwards their texts to her and stays quiet.
     handoff: Mapped[bool] = mapped_column(Boolean, default=False)
-    # When the handoff started or the baker last replied in it. It ends by itself 24 hours later.
+    # The latest text either way in a connected chat. It ends after 30 minutes with none.
     handoff_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # When the customer replied HANDOFF and is waiting for the baker to accept. Cleared on her answer.
     handoff_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

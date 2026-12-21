@@ -10,8 +10,8 @@
 4. Connected: Juniper stays quiet with that customer and forwards their texts to the baker. Her
    replies go out at once, signed with her name (no confirm step). With several chats open she starts
    a reply with the customer's name ("Ana: ..."); if she does not, the baker agent asks who it is for.
-5. End: she texts "end" and the customer is told Juniper is back. As a safety net, a chat she forgets
-   to end goes back to Juniper 24 hours after her last reply.
+5. End: she texts "end" and the customer is told Juniper is back. A chat with no texts either way for
+   30 minutes also ends: on the customer's next text Juniper answers again and the baker is told.
 
 Juniper's own errors never start a handoff: the customer gets an apology, the baker an alert.
 """
@@ -31,7 +31,10 @@ from juniper.services.rules import RuleError
 from juniper.utils import clock
 from juniper.utils.phone import normalize_phone
 
-HANDOFF_HOURS = 24
+# A connected chat with no texts either way for this long goes back to Juniper.
+IDLE_MINUTES = 30
+# A HANDOFF request the baker has not answered in this long is dropped.
+REQUEST_HOURS = 24
 # How far back to look for the customer's words to show the baker with a request.
 RECENT_WORDS = timedelta(hours=1)
 RECENT_TEXTS = 3
@@ -91,16 +94,17 @@ def customer_words(session: Session, conv: Conversation, *, skip_keyword: bool =
 # ---------------------------------------------------------------- state
 
 
-def _fresh(at) -> bool:
-    return at is not None and clock.now() - at < timedelta(hours=HANDOFF_HOURS)
+def _within(at, limit: timedelta) -> bool:
+    return at is not None and clock.now() - at < limit
 
 
 def is_connected(conv: Conversation) -> bool:
-    return bool(conv.handoff) and (conv.handoff_at is None or _fresh(conv.handoff_at))
+    """Connected, and some text went either way in the last 30 minutes (handoff_at tracks the latest)."""
+    return bool(conv.handoff) and (conv.handoff_at is None or _within(conv.handoff_at, timedelta(minutes=IDLE_MINUTES)))
 
 
 def is_requested(conv: Conversation) -> bool:
-    return not conv.handoff and _fresh(conv.handoff_requested_at)
+    return not conv.handoff and _within(conv.handoff_requested_at, timedelta(hours=REQUEST_HOURS))
 
 
 def _customer_convs(session: Session) -> list[Conversation]:
@@ -158,9 +162,15 @@ def handle_customer_text(session: Session, conv: Conversation, body: str) -> tup
         if conv.handoff_at is None:  # connected before handoffs could expire: start the clock now
             conv.handoff_at = clock.now()
         if is_connected(conv):
+            conv.handoff_at = clock.now()  # activity keeps the chat open
             orders.alert_baker(session, f"{_who(session, conv.phone)}: {body}")
             return True, None
-        orders.set_handoff(session, conv.phone, False, actor="system", reason=f"{HANDOFF_HOURS} hours passed")
+        orders.set_handoff(session, conv.phone, False, actor="system", reason=f"idle {IDLE_MINUTES} minutes")
+        orders.alert_baker(
+            session,
+            f"Your chat with {_who(session, conv.phone)} ended after {IDLE_MINUTES} minutes with no texts. "
+            "Juniper is answering them again.",
+        )
     if is_request(body):
         if is_requested(conv):
             return True, f"I've already asked {_baker()}. I'll let you know as soon as she accepts."

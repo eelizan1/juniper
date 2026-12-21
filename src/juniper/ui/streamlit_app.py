@@ -817,7 +817,7 @@ def render_conversations() -> None:
                     if st.form_submit_button("Send"):
                         try:
                             with session_scope() as s:
-                                if sel["handoff"]:  # also keeps the handoff open another 24 hours
+                                if sel["handoff"]:  # also counts as activity, keeping it open
                                     handoffs.reply(s, sel["phone"], text, actor="baker")
                                 else:
                                     orders.message_customer(s, sel["phone"], text, actor="baker")

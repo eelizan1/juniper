@@ -446,7 +446,7 @@ def test_two_requests_at_once_need_a_name(fresh_db, monkeypatch):
     assert _last(NEW) == "You're now connected to Jenna."
 
 
-def test_handoff_ends_by_itself_after_24_hours(fresh_db, monkeypatch):
+def test_handoff_ends_after_30_minutes_with_no_texts(fresh_db, monkeypatch):
     from datetime import timedelta
 
     from juniper.utils import clock
@@ -454,10 +454,20 @@ def test_handoff_ends_by_itself_after_24_hours(fresh_db, monkeypatch):
     _request(monkeypatch)
     use(monkeypatch, [[tool("accept_handoff")], [text("Connected.")]])
     router.handle_inbound(_baker(), "yes")
-    clock.set_now(clock.now() + timedelta(hours=25))
+
+    # Texts either way keep it open past 30 minutes in total.
+    clock.set_now(clock.now() + timedelta(minutes=20))
+    assert router.handle_inbound(NEW, "still there?") is None
+    clock.set_now(clock.now() + timedelta(minutes=20))
+    assert router.handle_inbound(NEW, "hello?") is None
+    assert _conv(NEW).handoff is True
+
+    # 30 minutes with nothing: Juniper answers again and Jenna is told.
+    clock.set_now(clock.now() + timedelta(minutes=31))
     use(monkeypatch, [[text("Hi Ana, what can I get you?")]])
     assert router.handle_inbound(NEW, "2 white loaves please") == "Hi Ana, what can I get you?"
     assert _conv(NEW).handoff is False
+    assert "ended after 30 minutes with no texts" in _last(_baker())
 
 
 # ---------------------------------------------------------------- pickup time and payment method
