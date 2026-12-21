@@ -65,8 +65,14 @@ def _add_missing_columns(engine: Engine) -> None:
         for column in table.columns:
             if column.name not in existing and column.nullable:
                 col_type = column.type.compile(dialect=engine.dialect)
-                with engine.begin() as conn:
-                    conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {col_type}"))
+                try:
+                    with engine.begin() as conn:
+                        conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {col_type}"))
+                except Exception:
+                    # Another process or Streamlit session added it first (both saw it missing): fine.
+                    if column.name not in {c["name"] for c in inspect(engine).get_columns(table.name)}:
+                        raise
+                    continue
                 added.add(f"{table.name}.{column.name}")
     if "orders.location" in added:
         _fill_order_locations(engine)
