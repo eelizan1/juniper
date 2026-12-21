@@ -397,18 +397,26 @@ with tab_chat:
         known = s.execute(
             select(Customer.phone, Customer.name).where(Customer.phone.is_not(None)).order_by(Customer.created_at)
         ).all()
-    options = ["Baker"] + [f"{name or 'New customer'} ({phone})" for phone, name in known] + ["New customer number"]
+    # Options are keys (phone numbers), shown as labels, so a customer stays selected when their name
+    # is saved and their label changes.
+    labels = {"baker": "Baker"}
+    labels.update({phone: f"{name or 'New customer'} ({phone})" for phone, name in known})
+    labels["new"] = "New customer number"
+    if "next_sender" in st.session_state:  # a new number just texted: switch to it
+        st.session_state["sender_choice"] = st.session_state.pop("next_sender")
+    if st.session_state.get("sender_choice") not in labels:
+        st.session_state.pop("sender_choice", None)
     col_a, col_b = st.columns([2, 1])
     with col_a:
-        choice = st.selectbox("Texting as", options, key="sender_choice")
-    if choice == "Baker":
+        choice = st.selectbox("Texting as", list(labels), format_func=labels.get, key="sender_choice")
+    if choice == "baker":
         phone = secrets.baker_phone
-    elif choice == "New customer number":
+    elif choice == "new":
         with col_b:
             raw = st.text_input("Phone number", value="+1 555 300 0001")
         phone = normalize_phone(raw)
     else:
-        phone = choice.rsplit("(", 1)[1].rstrip(")")
+        phone = choice
 
     with session_scope() as s:
         conv = conversations.get_conversation(s, phone)
@@ -430,6 +438,8 @@ with tab_chat:
     if prompt:
         with st.spinner("Juniper is typing..."):
             router.handle_inbound(phone, prompt)
+        if choice == "new":
+            st.session_state["next_sender"] = phone  # keep texting as this customer
         st.rerun()
 
 # ---------------------------------------------------------------- orders
