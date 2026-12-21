@@ -781,3 +781,25 @@ def test_welcome_text_names_the_pickup_location(settings):
         "Pickup is at Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076. Custom pickup locations are available upon request."
         in (customer_agent.welcome_text(settings, "Ana Lee"))
     )
+
+
+def test_baker_looks_up_orders_by_the_day_they_were_placed(fresh_db, monkeypatch):
+    from juniper.services import orders
+
+    with db.session_scope() as s:
+        ana = orders.get_or_create_customer(s, PHONE)
+        orders.update_customer_details(s, ana, "customer agent", name="Ana Lee")
+        ref = orders.create_order(s, ana, ORDER, date(2026, 12, 18), actor="customer agent").ref
+    fake = use(
+        monkeypatch,
+        [
+            [tool("list_orders", created_from="2026-12-13", created_to="2026-12-13")],
+            [tool("list_orders", created_to="2026-12-12")],
+            [text("One order today.")],
+        ],
+    )
+    router.handle_admin("any orders made today?")
+    today, earlier = (json.loads(r["content"]) for r in fake.tool_results)
+    assert [o["order_ref"] for o in today["orders"]] == [ref]
+    assert today["orders"][0]["created"] == "Sunday, December 13 at 9 am"
+    assert earlier["count"] == 0

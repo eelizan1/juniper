@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, or_, select
@@ -109,6 +109,11 @@ def find_order(session: Session, ref: str) -> Order:
     return order
 
 
+def _day_start(day: date) -> datetime:
+    """Midnight at the start of a day in the bakery's timezone."""
+    return datetime.combine(day, time.min, tzinfo=get_settings().timezone)
+
+
 def list_orders(
     session: Session,
     *,
@@ -116,11 +121,17 @@ def list_orders(
     statuses: list[OrderStatus] | None = None,
     pickup_from: date | None = None,
     pickup_to: date | None = None,
+    created_from: date | None = None,
+    created_to: date | None = None,
     payment_status: PaymentStatus | None = None,
     search: str | None = None,
     location_status: LocationStatus | None = None,
     limit: int = 200,
 ) -> list[Order]:
+    """Orders matching every filter given. Date ranges are inclusive; created dates are days in the bakery's timezone.
+
+    Sorted by pickup date, or by when they were placed if a created date is given.
+    """
     q = select(Order).options(selectinload(Order.items), selectinload(Order.customer)).join(Order.customer)
     if customer is not None:
         q = q.where(Order.customer_id == customer.id)
@@ -130,6 +141,10 @@ def list_orders(
         q = q.where(Order.pickup_date >= pickup_from)
     if pickup_to:
         q = q.where(Order.pickup_date <= pickup_to)
+    if created_from:
+        q = q.where(Order.created_at >= _day_start(created_from))
+    if created_to:
+        q = q.where(Order.created_at < _day_start(created_to + timedelta(days=1)))
     if payment_status:
         q = q.where(Order.payment_status == payment_status)
     if location_status:
@@ -146,7 +161,8 @@ def list_orders(
                 Order.location_request.ilike(like),
             )
         )
-    q = q.order_by(Order.pickup_date, Order.created_at).limit(limit)
+    by_created = created_from is not None or created_to is not None
+    q = q.order_by(*([Order.created_at] if by_created else [Order.pickup_date, Order.created_at])).limit(limit)
     return list(session.scalars(q).unique().all())
 
 
