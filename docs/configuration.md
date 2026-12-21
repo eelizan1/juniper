@@ -11,7 +11,23 @@
 | Pickup location | Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076 (`business.pickup_location`) |
 | Payment | Cash or Venmo (@Still_Jenna), paid at pickup |
 | Time zone | America/New_York |
+| Baker name | Jenna (`business.baker_name`). Signs her texts to customers ("- Jenna") |
+| Off-topic reply | Declines politely and offers "Reply HANDOFF to speak with Jenna" (`business.off_topic_reply`) |
 | Message templates | Confirmation and cancellation texts and emails |
+
+## Reaching the baker
+
+Customer side: when someone needs the baker, or sends something off topic, Juniper offers "Reply
+HANDOFF to speak with Jenna". Replying HANDOFF asks her to join; until she does, Juniper keeps helping.
+Then the customer gets "You're now connected to Jenna", or "Jenna isn't available right now" if she
+declines. When she leaves, they get "Jenna has left the chat. You're back with Juniper."
+
+Baker side: she gets "Ana Lee requested to speak with you. Accept handoff?" and answers yes or no
+(with several waiting, "yes Ana"). Once connected, the customer's texts are forwarded to her and what
+she texts back goes to them right away, signed with `business.baker_name`, with no confirm step. With
+several chats connected she starts a reply with the customer's name ("Ana: ..."), and Juniper asks if
+it cannot tell who a reply is for. She texts "end" to give the chat back. A chat with no texts either
+way for 30 minutes goes back to Juniper on the customer's next text, and she is told.
 
 ## Custom pickup locations need the baker's OK
 

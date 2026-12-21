@@ -13,15 +13,16 @@ import logging
 from juniper.agents import baker as baker_agent
 from juniper.agents import customer as customer_agent
 from juniper.agents.base import AgentUnavailable
+from juniper.config import get_settings
 from juniper.models import ConversationRole, Direction
 from juniper.models.database import session_scope
-from juniper.services import availability, conversations, orders
+from juniper.services import availability, conversations, handoff, orders
 from juniper.utils.phone import normalize_phone
 
 log = logging.getLogger("juniper.router")
 
 BAKER_FALLBACK = "Sorry, something went wrong on my side ({error}). Nothing was changed by that last request."
-CUSTOMER_FALLBACK = "Thanks for your message! I've passed it to the baker and she'll text you back soon."
+CUSTOMER_FALLBACK = "Sorry, something went wrong on my side. I've let {baker} know. Please try again in a few minutes."
 
 
 def handle_inbound(phone: str, body: str) -> str | None:
@@ -36,11 +37,12 @@ def handle_inbound(phone: str, body: str) -> str | None:
         conversations.record_inbound(session, phone, body)
         role = conv.role
         if role == ConversationRole.customer:
-            customer = orders.get_or_create_customer(session, phone)
-            if conv.handoff:
-                who = customer.name or phone
-                orders.alert_baker(session, f"Text from {who} ({phone}): {body}")
-                return None
+            orders.get_or_create_customer(session, phone)
+            handled, reply = handoff.handle_customer_text(session, conv, body)
+            if handled:  # forwarded to the baker, or a HANDOFF request: no agent turn
+                if reply:
+                    conversations.send_text(session, phone, reply, author="system")
+                return reply
 
     error: Exception | None = None
     try:
@@ -63,11 +65,13 @@ def handle_inbound(phone: str, body: str) -> str | None:
         if role == ConversationRole.baker:
             reply = BAKER_FALLBACK.format(error=error)
         else:
-            reply = CUSTOMER_FALLBACK
-            orders.set_handoff(session, phone, True, actor="system", reason=str(error))
+            # No handoff: the baker is told, and Juniper tries again on the customer's next text.
+            reply = CUSTOMER_FALLBACK.format(baker=get_settings().baker_label)
             customer = orders.get_or_create_customer(session, phone)
             orders.alert_baker(
-                session, f"Handoff: Juniper could not answer {customer.name or phone} ({phone}). Their message: {body}"
+                session,
+                f"Juniper could not answer {customer.name or phone} ({phone}). Their message: {body}\n"
+                "Juniper will try again on their next text.",
             )
         conversations.send_text(session, phone, reply, author="system")
         return reply

@@ -67,6 +67,8 @@ class Settings:
     payment_method_labels: dict[str, str] = field(default_factory=dict)
     # Where order emails for the baker go. Blank turns them off.
     baker_email: str = ""
+    # The baker's first name: it signs her replies to customers and is how Juniper refers to her.
+    baker_name: str = ""
     # Juniper's texting number and the baker's number, shown in the web app's sidebar (E.164).
     juniper_phone: str = ""
     baker_display_phone: str = ""
@@ -88,6 +90,11 @@ class Settings:
     def customer_email_required(self) -> bool:
         """New customers are asked for an email only when they get confirmations by email."""
         return "email" in self.confirmation_channels
+
+    @property
+    def baker_label(self) -> str:
+        """How customers hear about the baker: her name, or "the baker" when none is set."""
+        return self.baker_name or "the baker"
 
     def payment_label(self, method: str) -> str:
         return self.payment_method_labels.get(method, method)
@@ -167,10 +174,7 @@ class Secrets:
 
 
 DEFAULT_APP_PASSWORD = "juniper"
-DEFAULT_OFF_TOPIC_REPLY = (
-    "Sorry, I can only help with bread orders here. If you'd like to reach the baker about something else, "
-    "just reply BAKER and I'll pass your message along."
-)
+DEFAULT_OFF_TOPIC_REPLY = "Sorry, I can only help with bread orders here. Reply HANDOFF to speak with the baker."
 MIN_HOSTED_PASSWORD_LENGTH = 10
 
 TRUE_VALUES = ("true", "1", "yes", "on")
@@ -231,6 +235,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         allow_customizations=bool(orders.get("allow_customizations", True)),
         confirmation_channels=tuple(orders.get("confirmation_channels", ["text", "email"])),
         baker_email=str(business.get("baker_email") or "").strip(),
+        baker_name=str(business.get("baker_name") or "").strip(),
         juniper_phone=_display_phone(numbers.get("juniper")),
         baker_display_phone=_display_phone(numbers.get("baker")),
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),

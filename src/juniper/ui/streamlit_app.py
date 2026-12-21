@@ -31,6 +31,7 @@ from juniper.models import (
 )
 from juniper.models.database import reset_database, session_scope
 from juniper.services import availability, conversations, orders, router, rules
+from juniper.services import handoff as handoffs
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
 from juniper.utils.phone import format_phone, normalize_phone
@@ -396,25 +397,50 @@ with tab_chat:
         known = s.execute(
             select(Customer.phone, Customer.name).where(Customer.phone.is_not(None)).order_by(Customer.created_at)
         ).all()
-    options = ["Baker"] + [f"{name or 'New customer'} ({phone})" for phone, name in known] + ["New customer number"]
+    # Options are keys (phone numbers), shown as labels, so a customer stays selected when their name
+    # is saved and their label changes.
+    labels = {"baker": "Baker"}
+    labels.update({phone: f"{name or 'New customer'} ({phone})" for phone, name in known})
+    labels["new"] = "New customer number"
+    # "sender" holds who is texting. The picker's key changes whenever a label does: the browser keeps
+    # showing a selected option's old label ("New customer") after a name is saved, so a fresh widget
+    # is the reliable way to show "Bob Ross".
+    if st.session_state.get("sender") not in labels:
+        st.session_state["sender"] = "baker"
+    picker_key = "sender_choice_" + hashlib.sha256(repr(sorted(labels.items())).encode()).hexdigest()[:12]
+
+    def _pick_sender() -> None:
+        st.session_state["sender"] = st.session_state[picker_key]
+
     col_a, col_b = st.columns([2, 1])
     with col_a:
-        choice = st.selectbox("Texting as", options, key="sender_choice")
-    if choice == "Baker":
+        choice = st.selectbox(
+            "Texting as",
+            list(labels),
+            index=list(labels).index(st.session_state["sender"]),
+            format_func=labels.get,
+            key=picker_key,
+            on_change=_pick_sender,
+        )
+    st.session_state["sender"] = choice
+    if choice == "baker":
         phone = secrets.baker_phone
-    elif choice == "New customer number":
+    elif choice == "new":
         with col_b:
             raw = st.text_input("Phone number", value="+1 555 300 0001")
         phone = normalize_phone(raw)
     else:
-        phone = choice.rsplit("(", 1)[1].rstrip(")")
+        phone = choice
 
     with session_scope() as s:
         conv = conversations.get_conversation(s, phone)
-        handoff = bool(conv and conv.handoff)
+        handoff = bool(conv and handoffs.is_connected(conv))
+        requested = bool(conv and handoffs.is_requested(conv))
         pending = conv.pending_action if conv else None
     if handoff:
-        st.info("The baker has taken over this chat. Juniper forwards texts to her and stays quiet.")
+        st.info("Connected to the baker. Juniper forwards texts to her and stays quiet until she ends the chat.")
+    elif requested:
+        st.info("Waiting for the baker to accept the handoff. Juniper keeps helping in the meantime.")
     if pending:
         st.caption(f"Waiting for confirmation: {pending['summary']}")
 
@@ -426,6 +452,8 @@ with tab_chat:
     if prompt:
         with st.spinner("Juniper is typing..."):
             router.handle_inbound(phone, prompt)
+        if choice == "new":
+            st.session_state["sender"] = phone  # keep texting as this customer
         st.rerun()
 
 # ---------------------------------------------------------------- orders
@@ -739,6 +767,18 @@ with tab_availability:
 CONVERSATIONS_REFRESH_SECONDS = 5
 
 
+def _toggle_handoff(phone: str, key: str) -> None:
+    """Runs only when the baker flips the toggle herself. Both directions tell the customer."""
+    try:
+        with session_scope() as s:
+            if st.session_state[key]:
+                handoffs.connect(s, phone, actor="baker")
+            else:
+                handoffs.end(s, phone, actor="baker")
+    except RuleError as exc:
+        flash("error", str(exc))
+
+
 @st.fragment(run_every=CONVERSATIONS_REFRESH_SECONDS)
 def render_conversations() -> None:
     st.subheader("Conversations")
@@ -775,7 +815,7 @@ def render_conversations() -> None:
         left, right = st.columns([1, 2])
         with left:
             labels = {
-                r["phone"]: f"{r['name']} ({r['phone']})" + (" - baker has taken over" if r["handoff"] else "")
+                r["phone"]: f"{r['name']} ({r['phone']})" + (" - connected to the baker" if r["handoff"] else "")
                 for r in listing
             }
             # Keyed by phone, not by position, so a new conversation jumping to the top of the list on a
@@ -786,20 +826,25 @@ def render_conversations() -> None:
             if sel["role"] == "customer":
                 t1, t2 = st.columns([1, 1])
                 with t1:
-                    take = st.toggle("Baker has taken over", value=sel["handoff"], key=f"handoff_{sel['phone']}")
-                    if take != sel["handoff"]:
-                        with session_scope() as s:
-                            orders.set_handoff(s, sel["phone"], take, actor="baker")
-                        st.rerun()
+                    key = f"handoff_{sel['phone']}"
+                    # Show the database's state on every run. Comparing the widget's remembered value with
+                    # the database instead read a handoff accepted by text as a click and ended it.
+                    st.session_state[key] = sel["handoff"]
+                    st.toggle("Connected to the baker", key=key, on_change=_toggle_handoff, args=(sel["phone"], key))
             with st.container(height=480):
                 render_messages(sel["phone"])
             if sel["role"] == "customer":
                 with st.form(f"reply_{sel['phone']}", clear_on_submit=True):
-                    text = st.text_area("Reply as the baker (sent from the Juniper number)", height=80)
+                    text = st.text_area(
+                        "Reply as the baker (sent from the Juniper number, signed with her name)", height=80
+                    )
                     if st.form_submit_button("Send"):
                         try:
                             with session_scope() as s:
-                                orders.message_customer(s, sel["phone"], text, actor="baker")
+                                if sel["handoff"]:  # also counts as activity, keeping it open
+                                    handoffs.reply(s, sel["phone"], text, actor="baker")
+                                else:
+                                    orders.message_customer(s, sel["phone"], text, actor="baker")
                             flash("success", "Sent.")
                         except RuleError as exc:
                             flash("error", str(exc))
