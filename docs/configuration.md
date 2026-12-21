@@ -7,6 +7,7 @@
 | Menu | White Sandwich Loaf $10; Roasted Garlic, Rosemary and Cheese $15; Chilli Oil, Green Onion and Cheddar $15 (Mild, Medium or Hot) |
 | Pickup schedule | Monday and Wednesday 12 pm to 5 pm; Tuesday, Thursday and Friday 5 pm to 10 pm |
 | Order cutoff | 48 hours before the pickup window starts; no same-day orders |
+| Large order approval | Customer orders over 10 loaves wait for the baker's OK (`orders.approval_loaf_threshold`; null turns it off) |
 | Weekly loaf limit | Off. When set, caps total loaves across all orders in a Monday to Sunday week |
 | Pickup location | Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076 (`business.pickup_location`) |
 | Payment | Cash or Venmo (@Still_Jenna), paid at pickup |
@@ -46,6 +47,27 @@ Orders the baker enters or changes herself can name any place, with no approval 
 stores where it is picked up in `orders.location` (the usual location unless she set or approved
 another), plus the customer's request in `location_request` and her answer in `location_status`.
 Orders from before the column existed are filled in with the usual location on startup.
+
+## Large orders need the baker's OK
+
+1 to 5 loaves is a normal order and 6 to 10 is big but fine: both go through as usual. A customer
+order of more than `orders.approval_loaf_threshold` loaves (10 by default) is unusual, so:
+
+- when Juniper reads the order back, it gives the loaf count and asks the customer to check the amount
+  is right, saying orders that large need Jenna's approval (if they meant fewer, it proposes again);
+- once they confirm, the order is saved as `PENDING_APPROVAL`, not confirmed. The customer gets a
+  "not confirmed yet" text instead of the usual confirmation, and the order is left off the bake list;
+- the baker's order text and email say it needs her approval. She approves or declines by texting
+  the assistant ("approve J-4F7Q2K"), or with the Approve order and Decline order buttons on the
+  Orders tab, where waiting orders are listed;
+- approving confirms it (status `CREATED`) and the customer gets the usual confirmation text.
+  Declining cancels it and the customer is told. Either way she can add a note for them.
+
+A customer who changes an order to more loaves than were already approved, and over the threshold,
+waits for her again; an order still waiting that drops to the threshold or below is confirmed at
+once. Customers can still change or cancel an order while it waits. Orders the baker enters or
+changes herself never need approval. `orders.max_items_per_order`, if set, is a separate hard limit
+that refuses larger orders outright.
 
 ## Pickup availability is edited by the baker
 

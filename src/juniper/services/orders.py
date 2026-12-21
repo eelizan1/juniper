@@ -296,12 +296,14 @@ def create_order(
     if notes and not settings.allow_customizations:
         notes = None
     quote = quote_order(session, items, pickup_date, enforce_schedule=enforce_schedule, pickup_time=pickup_time)
+    # A customer's unusually large order waits for the baker; orders she enters herself never do.
+    big = source == OrderSource.text and rules.needs_approval(settings, quote.priced.loaf_count)
     order = Order(
         customer=customer,
         notes=(notes or "").strip() or None,
         payment_method=rules.check_payment_method(settings, payment_method),
         source=source,
-        status=OrderStatus.CREATED,
+        status=OrderStatus.PENDING_APPROVAL if big else OrderStatus.CREATED,
         payment_status=PaymentStatus.unpaid,
     )
     _apply_quote(order, quote)
@@ -343,6 +345,7 @@ def change_order(
     elif order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
         raise RuleError(f"Order {order.ref} is {order.status.value} and can no longer be changed.")
     before = snapshot(order)
+    old_loaves = order.loaf_count
     new_items = (
         items
         if items is not None
@@ -360,6 +363,9 @@ def change_order(
         pickup_time=new_time,
     )
     _apply_quote(order, quote)
+    action = "changed"
+    if by_customer:
+        action = _recheck_approval(settings, order, old_loaves)
     if notes is not None:
         order.notes = notes.strip() or None
     if payment_method is not None:
@@ -369,7 +375,55 @@ def change_order(
     order.updated_at = now
     session.flush()
     audit(session, actor, "order_changed", order, before=before, after=snapshot(order))
-    notify_order_event(session, order, "changed", actor)
+    notify_order_event(session, order, action, actor)
+    return order
+
+
+def _recheck_approval(settings: Settings, order: Order, old_loaves: int) -> str:
+    """After a customer's change: more loaves than the baker already OK'd, over the threshold, waits for her
+    again; an order still waiting that drops to the threshold or below no longer needs her. Returns the
+    notification action: "confirmed" when that drop confirms it, otherwise "changed"."""
+    loaves = order.loaf_count
+    big = rules.needs_approval(settings, loaves)
+    if order.status == OrderStatus.PENDING_APPROVAL and not big:
+        order.status = OrderStatus.CREATED
+        return "confirmed"
+    if order.status == OrderStatus.CREATED and big and loaves > old_loaves:
+        order.status = OrderStatus.PENDING_APPROVAL
+    return "changed"
+
+
+def pending_approvals(session: Session) -> list[Order]:
+    """Customer orders over orders.approval_loaf_threshold loaves, waiting for the baker's approval."""
+    return list_orders(session, statuses=[OrderStatus.PENDING_APPROVAL])
+
+
+def decide_order_approval(
+    session: Session, order: Order, *, approve: bool, actor: str, note: str | None = None
+) -> Order:
+    """The baker approves a large order (it is confirmed and the customer gets the usual confirmation text)
+    or declines it (it is cancelled and the customer is told)."""
+    if not order.awaiting_approval:
+        raise RuleError(f"Order {order.ref} is not waiting for approval.")
+    before = order.status
+    order.status = OrderStatus.CREATED if approve else OrderStatus.CANCELLED
+    order.updated_at = clock.now()
+    session.flush()
+    audit(
+        session,
+        actor,
+        "order_approved" if approve else "order_declined",
+        order,
+        before={"status": before.value},
+        after={"status": order.status.value},
+        loaves=order.loaf_count,
+        note=note,
+    )
+    note = (note or "").strip()
+    if approve:
+        notify_customer(session, order, "confirmed", note=note)
+    else:
+        notify_customer(session, order, "declined", note=note)
     return order
 
 
@@ -477,6 +531,8 @@ def set_status(
 ) -> Order:
     if new_status == OrderStatus.CANCELLED:
         return cancel_order(session, order, actor=actor, by_customer=False, reason=reason)
+    if order.awaiting_approval and new_status == OrderStatus.CREATED:
+        return decide_order_approval(session, order, approve=True, actor=actor, note=reason)
     rules.check_transition(order.status, new_status)
     before = order.status
     order.status = new_status
@@ -608,22 +664,48 @@ def _template_values(settings: Settings, order: Order, action: str) -> dict:
         "default_location": settings.pickup_location,
         "note_line": "",
         "notes": order.notes or "",
+        "approval_threshold": settings.approval_loaf_threshold or "",
+        "baker": settings.baker_label,
     }
 
 
-def notify_order_event(session: Session, order: Order, action: str, actor: str) -> None:
-    """Text (and optionally email) the customer, and text and email the baker, about an order event."""
+AWAITING_APPROVAL_TEXT = (
+    "{business_name}: we got order {ref}. {items}. Total {total}. Pickup {pickup} at {location}. "
+    "Orders over {approval_threshold} loaves need {baker}'s approval, so it is not confirmed yet. "
+    "We will text you as soon as she answers."
+)
+DECLINED_TEXT = (
+    "{business_name}: sorry, {baker} can't take order {ref} for {pickup}, so it has been cancelled. {note_line}"
+)
+
+
+def notify_customer(session: Session, order: Order, action: str, note: str = "") -> None:
+    """Text (and optionally email) the customer about an order event.
+
+    action: confirmed, changed or cancelled, or declined (the baker turned down a large order). While the
+    order waits for the baker's approval, a confirmed or changed order gets the "not confirmed yet" text.
+    """
     settings = get_settings()
     session.refresh(order, ["customer"])
-    values = _template_values(settings, order, action)
+    values = _template_values(settings, order, "cancelled" if action == "declined" else action)
+    values["note_line"] = note
     customer = order.customer
     t = settings.templates
 
-    if action == "cancelled":
+    if action == "declined":
+        text = t.get("order_declined_text", DECLINED_TEXT).format(**values)
+        body = t.get("cancellation_email_body", text).format(**values)
+    elif action == "cancelled":
         text = t.get("cancellation_text", "{business_name}: order {ref} cancelled.").format(**values)
         body = t.get("cancellation_email_body", text).format(**values)
+    elif order.awaiting_approval:
+        text = t.get("order_awaiting_approval_text", AWAITING_APPROVAL_TEXT).format(**values)
+        body = text
+        values["action"] = "received"
     else:
         text = t.get("confirmation_text", "{business_name}: order {ref} {action}.").format(**values)
+        if note:
+            text += " " + note
         body = t.get("confirmation_email_body", text).format(**values)
     subject = t.get("confirmation_email_subject", "{business_name} order {ref} {action}").format(**values)
 
@@ -632,6 +714,13 @@ def notify_order_event(session: Session, order: Order, action: str, actor: str) 
         conversations.send_text(session, customer.phone, " ".join(text.split()), author="system")
     if customer and customer.email and "email" in settings.confirmation_channels:
         send_email(session, customer.email, subject, body, order)
+
+
+def notify_order_event(session: Session, order: Order, action: str, actor: str) -> None:
+    """Text (and optionally email) the customer, and text and email the baker, about an order event."""
+    settings = get_settings()
+    notify_customer(session, order, action)
+    values = _template_values(settings, order, action)
 
     # Text and email the baker. New orders always notify her, including ones she entered by hand,
     # so every order shows up on her phone. Changes and cancellations she made herself do not.
@@ -653,6 +742,11 @@ def baker_order_text(order: Order, action: str, values: dict) -> str:
         text = f"{kind} {order.ref} from {who}{contact}: {values['items']}. Pickup {values['pickup']}. Total {values['total']}."
     else:
         text = f"Order {order.ref} {action} by {who}{contact}: {values['items']}. Pickup {values['pickup']}. Total {values['total']}."
+    if order.awaiting_approval:
+        text += (
+            f" That is {order.loaf_count} loaves, over the usual {values['approval_threshold']}, and the customer"
+            " confirmed the amount. It is not confirmed until you approve: text me approve or decline."
+        )
     if order.location_pending:
         text += (
             f" Location request: {order.location_request} (instead of {values['default_location']})."
@@ -672,6 +766,8 @@ def baker_order_email(settings: Settings, order: Order, action: str, values: dic
         kind = "New manual order" if order.source == OrderSource.manual else "New order"
     else:
         kind = f"Order {action}"
+    if order.awaiting_approval:
+        kind += f" needing your approval ({order.loaf_count} loaves)"
     email_values = {
         **values,
         "order_kind": kind,

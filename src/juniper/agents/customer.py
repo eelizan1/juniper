@@ -73,6 +73,7 @@ propose_order_change for an existing order). The baker approves or declines each
 gets a text with her answer. Until then the order stays at the usual location, so never say a requested \
 place is approved or confirmed; say the baker will text them. location_request "" drops a request and \
 goes back to the usual location.
+- Large orders: {large_order_rule}
 - Payment method: one of {payment_methods}. Payment still happens at pickup; this records how they \
 plan to pay.
 - To place, change or cancel an order: call the matching propose_ tool, read the returned summary back \
@@ -226,6 +227,8 @@ def order_view(settings, order) -> dict:
             "place": order.location_request,
             "status": order.location_status.value if order.location_status else None,
         }
+    if order.awaiting_approval:
+        view["waiting_for"] = f"{settings.baker_label}'s approval (large order): not confirmed yet"
     if window is not None:
         view["change_deadline"] = formatting.format_datetime(rules.order_cutoff(settings, order.pickup_date), settings)
     return view
@@ -296,6 +299,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         )
         if place:
             summary += f" Pickup location request: {place} (the baker will approve or decline it by text)."
+        summary += _large_order_line(settings, quote.priced.loaf_count)
         payload = {
             "items": items,
             "pickup_date": quote.pickup_date.isoformat(),
@@ -307,7 +311,9 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         return actions.propose(session, conv, "place_order", payload, summary)
 
     def list_my_orders(include_past: bool = False) -> dict:
-        statuses = None if include_past else [OrderStatus.CREATED, OrderStatus.IN_PROGRESS]
+        statuses = (
+            None if include_past else [OrderStatus.PENDING_APPROVAL, OrderStatus.CREATED, OrderStatus.IN_PROGRESS]
+        )
         found = orders.list_orders(session, customer=customer(), statuses=statuses)
         return {"orders": [order_view(settings, o) for o in found]}
 
@@ -346,6 +352,8 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                 )
             else:
                 summary += f" Pickup back at {settings.pickup_location}."
+        if quote.priced.loaf_count > order.loaf_count or order.awaiting_approval:
+            summary += _large_order_line(settings, quote.priced.loaf_count)
         payload = {
             "order_ref": order.ref,
             "items": items,
@@ -497,6 +505,29 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
     ]
 
 
+def _large_order_line(settings, loaves: int) -> str:
+    """The read-back line for an order over the approval threshold, asking the customer to check the amount."""
+    if not rules.needs_approval(settings, loaves):
+        return ""
+    return (
+        f" That is {loaves} loaves. Please double-check that amount is right: orders over "
+        f"{settings.approval_loaf_threshold} loaves need {settings.baker_label}'s approval before they are confirmed."
+    )
+
+
+def large_order_rule(settings) -> str:
+    limit = settings.approval_loaf_threshold
+    if not limit:
+        return "no special handling."
+    return (
+        f"an order of more than {limit} loaves is unusual. When propose_order (or a change) returns a summary "
+        f"that says so, read the loaf count back and ask the customer to confirm the amount is right, and tell "
+        f"them {settings.baker_label} has to approve orders that large before they are confirmed. If they "
+        f"meant fewer, propose again with the right amount. Once they confirm, the order is saved but waits for "
+        f"her: never say it is confirmed. The app texts them now, and again with her answer."
+    )
+
+
 def _item_text(quote: orders.Quote) -> str:
     return ", ".join(
         f"{line.quantity} x {line.item_name}" + (f" ({line.variant})" if line.variant else "")
@@ -529,6 +560,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
         details=orders.details_wanted(settings),
         pickup_location=settings.pickup_location or "the usual pickup spot",
         payment_methods=", ".join(settings.payment_methods),
+        large_order_rule=large_order_rule(settings),
         date_context=date_context(settings),
         history_note=HISTORY_NOTE,
         done_context=done_context(actions.recent_done(session, conv)),

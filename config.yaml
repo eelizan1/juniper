@@ -86,8 +86,13 @@ orders:
   same_day_orders: false
   # Total loaves across all orders for one pickup week (Monday to Sunday). null turns it off.
   weekly_loaf_limit: null
-  # Optional sanity limit on loaves per order. null turns it off.
+  # Optional hard limit on loaves per order: larger orders are refused. null turns it off.
   max_items_per_order: null
+  # Loaves in one customer order. Up to this many goes through as usual (1 to 5 is normal, 6 to 10 is a
+  # big order but fine). Above it, Juniper asks the customer to confirm the amount is right, and the order
+  # then waits for the baker's approval before it is confirmed. Orders she enters herself never wait.
+  # null turns the check off.
+  approval_loaf_threshold: 10
   # How customers hear about their orders: text, email, or both. Email is off for now;
   # order emails go to the baker (business.baker_email) instead.
   confirmation_channels: [text]
@@ -112,6 +117,15 @@ messages:
   location_declined_text: >-
     {business_name}: sorry, the baker can't do pickup at {requested_location} for order {ref}.
     Pickup stays at {location}, {pickup}. {note_line}
+  # Sent when a customer's order is over orders.approval_loaf_threshold loaves and waits for the baker.
+  order_awaiting_approval_text: >-
+    {business_name}: we got order {ref}. {items}. Total {total}. Pickup {pickup} at {location}.
+    Orders over {approval_threshold} loaves need {baker}'s approval, so it is not confirmed yet.
+    We will text you as soon as she answers.
+  # Sent when the baker declines such an order. Approval sends the usual confirmation text.
+  order_declined_text: >-
+    {business_name}: sorry, {baker} can't take order {ref} ({items}) for {pickup}, so it has been cancelled.
+    {note_line}
   confirmation_email_subject: "{business_name} order {ref} {action}"
   confirmation_email_body: |
     Hi {name},

@@ -180,6 +180,7 @@ if not st.session_state.get("dashboard_loaded"):
 # ---------------------------------------------------------------- helpers
 
 STATUS_LABEL = {
+    "PENDING_APPROVAL": "Needs approval",
     "CREATED": "Created",
     "IN_PROGRESS": "In progress",
     "COMPLETED": "Completed",
@@ -343,8 +344,11 @@ with tab_assistant:
             week = orders.bake_summary(s, today, today + timedelta(days=6))
             unpaid = sum(float(o.total) for o in open_orders if o.payment_status == PaymentStatus.unpaid)
             open_count = len(open_orders)
+            approvals_count = len(orders.pending_approvals(s))
         st.metric("Pickups today", len(todays))
         st.metric("Open orders", open_count)
+        if approvals_count:
+            st.metric("Orders needing your approval", approvals_count)
         st.metric("Loaves next 7 days", sum(d["total"] for d in week))
         st.metric("Unpaid (open orders)", f"${unpaid:,.2f}")
         st.caption("Changes you make here also show in the Orders, Calendar and Audit log tabs.")
@@ -463,7 +467,10 @@ with tab_orders:
     f1, f2, f3, f4 = st.columns([2, 1, 2, 2])
     with f1:
         status_filter = st.multiselect(
-            "Status", [s.value for s in OrderStatus], default=["CREATED", "IN_PROGRESS"], format_func=STATUS_LABEL.get
+            "Status",
+            [s.value for s in OrderStatus],
+            default=["PENDING_APPROVAL", "CREATED", "IN_PROGRESS"],
+            format_func=STATUS_LABEL.get,
         )
     with f2:
         pay_filter = st.selectbox("Payment", ["any", "unpaid", "paid"])
@@ -507,12 +514,22 @@ with tab_orders:
             (o.ref, o.customer.name if o.customer and o.customer.name else "walk-up", o.location_request)
             for o in orders.pending_location_requests(s)
         ]
+        big = [
+            (o.ref, o.customer.name if o.customer and o.customer.name else "walk-up", o.loaf_count)
+            for o in orders.pending_approvals(s)
+        ]
     open_value = sum(r["Total"] for r in rows if r["Status"] != "Cancelled")
     unpaid_value = sum(r["Total"] for r in rows if r["Payment"] == "unpaid" and r["Status"] != "Cancelled")
     m1, m2, m3 = st.columns(3)
     m1.metric("Orders shown", len(rows))
     m2.metric("Value", f"${open_value:,.2f}")
     m3.metric("Unpaid", f"${unpaid_value:,.2f}")
+    if big:
+        st.warning(
+            f"Large orders (over {settings.approval_loaf_threshold} loaves) waiting for your approval: "
+            + "; ".join(f"{ref} ({who}, {n} loaves)" for ref, who, n in big)
+            + ". Pick the order below to approve or decline."
+        )
     if waiting:
         st.warning(
             "Pickup location requests waiting for you: "
@@ -543,7 +560,27 @@ with tab_orders:
                 f" at {orders.location_text(settings, order)}"
             )
             requested = order.location_request if order.location_pending else None
+            needs_ok = order.awaiting_approval
+            loaves = order.loaf_count
         st.write(summary)
+        if needs_ok:
+            st.info(
+                f"This order is {loaves} loaves, over the usual {settings.approval_loaf_threshold}. It is not "
+                "confirmed until you approve it. Declining cancels it. The customer gets a text either way."
+            )
+            ok_note = st.text_input("Note for the customer (optional)", key=f"ok_note_{ref}")
+            b1, b2, _ = st.columns([1, 1, 4])
+            for col, approve, label in ((b1, True, "Approve order"), (b2, False, "Decline order")):
+                if col.button(label, key=f"ok_{'yes' if approve else 'no'}_{ref}"):
+                    try:
+                        with session_scope() as s:
+                            orders.decide_order_approval(
+                                s, orders.find_order(s, ref), approve=approve, actor="baker", note=ok_note or None
+                            )
+                        flash("success", f"{ref}: order {'approved' if approve else 'declined'}, customer texted.")
+                    except RuleError as exc:
+                        flash("error", str(exc))
+                    st.rerun()
         if requested:
             st.info(f"The customer asked to pick up at {requested} instead. They get a text with your answer.")
             note = st.text_input("Note for the customer (optional)", key=f"loc_note_{ref}")

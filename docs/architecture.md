@@ -44,13 +44,16 @@ agent and every other number is a customer.
 ## Order lifecycle
 
 ```
-CREATED ──> IN_PROGRESS ──> COMPLETED
-   │              │
-   └──────────────┴──> CANCELLED
+PENDING_APPROVAL ──> CREATED ──> IN_PROGRESS ──> COMPLETED
+       │                │              │
+       └────────────────┴──────────────┴──> CANCELLED
 ```
 
+PENDING_APPROVAL is only for a customer order over `orders.approval_loaf_threshold` loaves: the baker
+approves it (CREATED) or declines it (CANCELLED). Every other order starts at CREATED.
+
 Payment status (unpaid or paid) is tracked separately and set by the baker at pickup. Customers can
-change or cancel on their own only while an order is CREATED and before the cutoff.
+change or cancel on their own only while an order is PENDING_APPROVAL or CREATED and before the cutoff.
 
 ## Data model
 
