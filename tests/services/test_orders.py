@@ -10,6 +10,8 @@ from juniper.config import get_secrets
 from juniper.models import AuditLog, EmailOutbox, Message, OrderSource, OrderStatus, PaymentStatus
 from juniper.services import orders
 from juniper.services.rules import RuleError
+from juniper.utils import clock
+from tests.conftest import local
 
 PHONE = "+15551234567"
 WED = date(2026, 12, 16)
@@ -257,3 +259,24 @@ def test_failed_email_keeps_the_order(session, customer):
     (email,) = _emails(session)
     assert email.status == "failed"
     assert "email_failed" in [a.action for a in session.scalars(select(AuditLog)).all()]
+
+
+def test_orders_can_be_listed_by_the_local_day_they_were_created(session, customer):
+    def place(*when):
+        clock.set_now(local(*when))
+        return orders.create_order(
+            session, customer, [{"item_key": "white_sandwich", "quantity": 1}], date(2026, 12, 18), actor="baker"
+        ).ref
+
+    late = place(2026, 12, 13, 23, 30)  # already December 14 in UTC
+    early = place(2026, 12, 14, 0, 0)
+    last = place(2026, 12, 15, 12, 0)
+
+    def created(start, end):
+        return [o.ref for o in orders.list_orders(session, created_from=start, created_to=end)]
+
+    assert created(date(2026, 12, 13), date(2026, 12, 13)) == [late]
+    assert created(MON, MON) == [early]
+    assert created(MON, None) == [early, last]
+    assert created(None, MON) == [late, early]
+    assert created(WED, None) == []

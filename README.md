@@ -26,7 +26,7 @@ For customers
   new, changed or cancelled order instead.
 
 For the baker
-- Text Juniper to list or search orders, move orders through their statuses, mark orders paid,
+- Text Juniper to list or search orders (by pickup date or by the day they were placed), move orders through their statuses, mark orders paid,
   enter orders by hand, see how many loaves to bake, or send a customer a message.
 - A text on her phone for every new order, and for changes and cancellations made by customers.
 - Customers can ask for her by replying HANDOFF. She accepts or declines by text; once connected,

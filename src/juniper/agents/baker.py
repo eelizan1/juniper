@@ -48,6 +48,9 @@ Call confirm_pending_action only after she replies yes in a new message. If she 
 availability changes, which take several days or dates in one proposal.
 - Orders are referred to by a reference like J-4F7Q2K. If she names a customer instead, look the order up \
 with list_orders and ask if it is ambiguous.
+- When an order was placed (made, created, came in) is its created date, not its pickup date. For \
+"orders made today" or on any earlier day or range, call list_orders with created_from and created_to (the \
+same day in both for a single day) and no status filter unless she asks for one.
 - Messages to customers are sent from the Juniper number, signed with her name. Draft them in a friendly \
 voice and confirm the text first (propose_customer_message), except replies in a handoff (below).
 - Handoffs: a customer who replies HANDOFF asks to speak with her, and the app texts her \
@@ -82,9 +85,17 @@ is texted her answer automatically. She can also set an order's pickup place her
 {history_note}
 
 {date_context}
+{recent_dates}
 {done_context}
 {handoff_line}
 {pending_line}"""
+
+
+def _recent_dates(settings) -> str:
+    """The past two weeks, so the model can map 'last Friday' or 'earlier this week' to created dates."""
+    today = rules.local_today(settings, clock.now())
+    days = [today - timedelta(days=n) for n in range(1, 15)]
+    return "Recent dates (weeks start on Monday): " + ", ".join(f"{d:%a} {d.isoformat()}" for d in days) + "."
 
 
 def build_tools(session: Session, conv: Conversation) -> list[Tool]:
@@ -100,6 +111,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                 "email": c.email if c else None,
                 "source": order.source.value,
                 "loaves": order.loaf_count,
+                "created": formatting.format_datetime(order.created_at, settings),
             }
         )
         return view
@@ -114,6 +126,8 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         status: list[str] | None = None,
         pickup_from: str | None = None,
         pickup_to: str | None = None,
+        created_from: str | None = None,
+        created_to: str | None = None,
         payment_status: str | None = None,
         search: str | None = None,
     ) -> dict:
@@ -122,6 +136,8 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             statuses=[OrderStatus(s) for s in status] if status else None,
             pickup_from=parse_date(pickup_from) if pickup_from else None,
             pickup_to=parse_date(pickup_to) if pickup_to else None,
+            created_from=parse_date(created_from) if created_from else None,
+            created_to=parse_date(created_to) if created_to else None,
             payment_status=PaymentStatus(payment_status) if payment_status else None,
             search=search,
         )
@@ -412,11 +428,15 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
     return [
         Tool(
             "list_orders",
-            "Search orders. All filters optional. Dates are pickup dates, YYYY-MM-DD.",
+            "Search orders. All filters optional. Dates are YYYY-MM-DD and ranges include both ends. "
+            "pickup_from and pickup_to filter by pickup date; created_from and created_to by the day the order "
+            "was placed. Each order comes with when it was created.",
             {
                 "status": {"type": "array", "items": {"type": "string", "enum": status_enum}},
                 "pickup_from": {"type": "string"},
                 "pickup_to": {"type": "string"},
+                "created_from": {"type": "string", "description": "Placed on or after this day"},
+                "created_to": {"type": "string", "description": "Placed on or before this day"},
                 "payment_status": {"type": "string", "enum": ["unpaid", "paid"]},
                 "search": {"type": "string", "description": "Name, phone, email, reference or notes text"},
             },
@@ -663,6 +683,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
     system = SYSTEM_PROMPT.format(
         business_name=settings.business_name,
         date_context=date_context(settings),
+        recent_dates=_recent_dates(settings),
         history_note=HISTORY_NOTE,
         pickup_location=settings.pickup_location or "the usual pickup spot",
         large_order_rule=large_order_rule(settings),

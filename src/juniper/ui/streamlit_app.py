@@ -493,6 +493,8 @@ with tab_orders:
         rows = [
             {
                 "Ref": o.ref,
+                # Local time without the zone, so the browser shows the bakery's time as is.
+                "Created": o.created_at.astimezone(settings.timezone).replace(tzinfo=None),
                 "Pickup": o.pickup_date,
                 "Window": window_label(o.pickup_window),
                 "Time": formatting.format_time(o.pickup_time) if o.pickup_time else "",
@@ -541,7 +543,10 @@ with tab_orders:
             pd.DataFrame(rows),
             hide_index=True,
             use_container_width=True,
-            column_config={"Total": st.column_config.NumberColumn(format="$%.2f")},
+            column_config={
+                "Created": st.column_config.DatetimeColumn(format="YYYY-MM-DD h:mm a"),
+                "Total": st.column_config.NumberColumn(format="$%.2f"),
+            },
         )
     else:
         st.caption("No orders match.")
