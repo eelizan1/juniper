@@ -311,6 +311,24 @@ def test_off_topic_text_gets_the_fixed_reply(fresh_db, monkeypatch, settings):
         assert conv.handoff is False
 
 
+def test_a_greeting_never_hands_off_or_gets_the_off_topic_reply(fresh_db, monkeypatch, settings):
+    # A new customer's "hi": the model wrongly tries to hand off, then calls it off topic.
+    fake = use(
+        monkeypatch,
+        [[tool("handoff_to_baker", reason="New customer said hi")], [tool("reply_off_topic")], [text("ignored")]],
+    )
+    reply = router.handle_inbound(NEW, "hi")
+    assert fake.tool_results[0]["is_error"]
+    assert reply == settings.greeting
+    with db.session_scope() as s:
+        assert s.scalar(select(Conversation).where(Conversation.phone == NEW)).handoff is False
+
+    # A customer on file gets a hello, not the off-topic reply.
+    _named_customer(PHONE)
+    use(monkeypatch, [[tool("reply_off_topic")], [text("ignored")]])
+    assert router.handle_inbound(PHONE, "Hello!") == "Hi Ana! What can I get for you?"
+
+
 def test_off_topic_wins_over_onboarding_for_a_new_customer(fresh_db, monkeypatch, settings):
     use(monkeypatch, [[tool("reply_off_topic")], [text("ignored")]])
     assert router.handle_inbound(NEW, "what's the capital of France?") == settings.off_topic_reply
