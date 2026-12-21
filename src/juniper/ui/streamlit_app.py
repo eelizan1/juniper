@@ -743,6 +743,18 @@ with tab_availability:
 CONVERSATIONS_REFRESH_SECONDS = 5
 
 
+def _toggle_handoff(phone: str, key: str) -> None:
+    """Runs only when the baker flips the toggle herself. Both directions tell the customer."""
+    try:
+        with session_scope() as s:
+            if st.session_state[key]:
+                handoffs.connect(s, phone, actor="baker")
+            else:
+                handoffs.end(s, phone, actor="baker")
+    except RuleError as exc:
+        flash("error", str(exc))
+
+
 @st.fragment(run_every=CONVERSATIONS_REFRESH_SECONDS)
 def render_conversations() -> None:
     st.subheader("Conversations")
@@ -790,14 +802,11 @@ def render_conversations() -> None:
             if sel["role"] == "customer":
                 t1, t2 = st.columns([1, 1])
                 with t1:
-                    take = st.toggle("Connected to the baker", value=sel["handoff"], key=f"handoff_{sel['phone']}")
-                    if take != sel["handoff"]:
-                        with session_scope() as s:
-                            if take:  # both tell the customer
-                                handoffs.connect(s, sel["phone"], actor="baker")
-                            else:
-                                handoffs.end(s, sel["phone"], actor="baker")
-                        st.rerun()
+                    key = f"handoff_{sel['phone']}"
+                    # Show the database's state on every run. Comparing the widget's remembered value with
+                    # the database instead read a handoff accepted by text as a click and ended it.
+                    st.session_state[key] = sel["handoff"]
+                    st.toggle("Connected to the baker", key=key, on_change=_toggle_handoff, args=(sel["phone"], key))
             with st.container(height=480):
                 render_messages(sel["phone"])
             if sel["role"] == "customer":
