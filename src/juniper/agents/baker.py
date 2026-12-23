@@ -117,7 +117,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         return view
 
     def get_menu() -> dict:
-        return _menu(settings)
+        return _menu(settings, settings.active_menu(rules.local_today(settings, clock.now())))
 
     def get_pickup_options(start_date: str | None = None) -> dict:
         return pickup_options(settings, start_date)

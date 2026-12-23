@@ -110,7 +110,14 @@ Customer on file: {customer_line}
 {pending_line}"""
 
 
-def _menu(settings) -> dict:
+def _limited_time_note(item) -> str:
+    """For example "limited time, last pickup Friday, January 1", or blank for a regular item."""
+    if item.available_until is None:
+        return ""
+    return f"limited time, last pickup {formatting.format_date(item.available_until)}"
+
+
+def _menu(settings, items) -> dict:
     return {
         "items": [
             {
@@ -119,8 +126,9 @@ def _menu(settings) -> dict:
                 "price": formatting.format_money(m.price),
                 "variants": list(m.variants),
                 "description": m.description,
+                "availability": _limited_time_note(m) or "regular item",
             }
-            for m in settings.active_menu()
+            for m in items
         ],
         "pickup_only": True,
         "pickup_location": settings.pickup_location,
@@ -136,10 +144,13 @@ def welcome_text(settings, name: str | None, now=None) -> str:
     """The fixed text a new customer gets once their details are on file: menu, pickup hours, ask."""
     first = (name or "").split()[0] if name else ""
     lines = [f"Thanks, {first}! Here is our menu:" if first else "Thanks! Here is our menu:"]
-    for item in settings.active_menu():
+    now = now or clock.now()
+    for item in rules.orderable_menu(settings, now):
         line = f"- {item.name} {formatting.format_money(item.price)}"
         if item.variants:
             line += f" (choose {_or_list(item.variants)})"
+        if item.available_until:
+            line += f" ({_limited_time_note(item)})"
         lines.append(line)
     lines.append("")
     if settings.pickup_location:
@@ -148,7 +159,7 @@ def welcome_text(settings, name: str | None, now=None) -> str:
     lines.extend(f"- {line}" for line in rules.availability_lines(settings))
     closed = [
         formatting.format_date(day) + (f" ({note})" if note else "")
-        for day, note in rules.upcoming_closed_dates(settings, now or clock.now(), days=30)
+        for day, note in rules.upcoming_closed_dates(settings, now, days=30)
         if day.weekday() in settings.schedule
     ]
     if closed:
@@ -247,7 +258,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         return order
 
     def get_menu() -> dict:
-        return _menu(settings)
+        return _menu(settings, rules.orderable_menu(settings, clock.now()))
 
     def get_pickup_options(start_date: str | None = None) -> dict:
         return pickup_options(settings, start_date)

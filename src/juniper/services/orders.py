@@ -230,6 +230,7 @@ def quote_order(
         if not check.ok:
             options = ", ".join(formatting.format_date(d) for d in rules.next_pickup_dates(settings, now, 4))
             raise RuleError(f"{check.reason} Next open pickup dates: {options}.")
+        rules.check_items_available(settings, priced.lines, pickup_date)
         cutoff = check.cutoff
         if pickup_time is not None:
             rules.check_pickup_time(settings, pickup_date, pickup_time)

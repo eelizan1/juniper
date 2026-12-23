@@ -140,6 +140,22 @@ def next_pickup_dates(settings: Settings, now: datetime, count: int = 5, start: 
     return found
 
 
+def orderable_menu(settings: Settings, now: datetime) -> list[MenuItem]:
+    """What a customer can order now: active items that can still be picked up on an open day."""
+    upcoming = next_pickup_dates(settings, now, count=1)
+    return settings.active_menu(upcoming[0] if upcoming else local_today(settings, now))
+
+
+def check_items_available(settings: Settings, lines: tuple[PricedLine, ...], day: date) -> None:
+    """Limited-time items can't be picked up after their last day."""
+    for line in lines:
+        item = settings.menu[line.item_key]
+        if not item.available_on(day):
+            raise RuleError(
+                f"{item.name} is a limited-time item. The last pickup day for it is {format_date(item.available_until)}."
+            )
+
+
 def week_bounds(day: date) -> tuple[date, date]:
     """Monday and Sunday of the week that contains day."""
     monday = day - timedelta(days=day.weekday())

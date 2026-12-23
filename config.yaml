@@ -34,25 +34,47 @@ business:
   payment_instructions: >-
     Pay at pickup by cash or Venmo (@Still_Jenna).
 
+# Item keys tie saved orders to the menu, so keep a key when only the name or price changes.
+# available_until (optional, YYYY-MM-DD) is the last pickup day for a limited-time item. Customers stop
+# seeing it once no pickup day up to that date can still be ordered for.
 menu:
   - key: white_sandwich
-    name: White Sandwich Loaf
-    price: "10.00"
+    name: Plain Sourdough Loaf
+    price: "12.00"
     active: true
-    description: Soft, mild sourdough sandwich loaf. Great for toast and sandwiches.
+    description: Our plain sourdough loaf.
     variants: []
   - key: garlic_rosemary_cheese
-    name: Roasted Garlic, Rosemary and Cheese
-    price: "15.00"
+    name: Roasted Garlic, Rosemary and Parmesan
+    price: "20.00"
     active: true
-    description: Crusty sourdough with roasted garlic, fresh rosemary and cheese.
+    description: Sourdough with roasted garlic, rosemary and parmesan cheese.
     variants: []
   - key: chilli_oil_cheddar
-    name: Chilli Oil, Green Onion and Cheddar
+    name: Garlic Chilli Oil, Scallion and Cheddar
+    price: "20.00"
+    active: true
+    description: Sourdough with garlic chilli oil, scallion and cheddar cheese.
+    variants: [Mild, Medium, Hot]
+  - key: chocolate_croissant
+    name: Chocolate Croissant Loaf
+    price: "20.00"
+    active: true
+    description: Chocolate croissant sourdough loaf.
+    variants: []
+  - key: jalapeno_cheddar
+    name: Jalapeño Cheddar Loaf
     price: "15.00"
     active: true
-    description: Sourdough swirled with house chilli oil, green onion and sharp cheddar.
-    variants: [Mild, Medium, Hot]
+    description: Sourdough with jalapeño and cheddar cheese.
+    variants: []
+  - key: pumpkin_spice
+    name: Pumpkin Spice Loaf
+    price: "20.00"
+    active: true
+    available_until: 2027-01-01
+    description: Limited-time pumpkin spice sourdough loaf.
+    variants: []
 
 # Pickup availability: pickup_windows, pickup_schedule, closed_dates and orders.order_cutoff_hours.
 # These are only the starting values. The first time the app runs on a database they are copied into

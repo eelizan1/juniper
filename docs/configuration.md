@@ -4,7 +4,7 @@
 
 | Setting | Default |
 | --- | --- |
-| Menu | White Sandwich Loaf $10; Roasted Garlic, Rosemary and Cheese $15; Chilli Oil, Green Onion and Cheddar $15 (Mild, Medium or Hot) |
+| Menu | Plain Sourdough Loaf $12; Roasted Garlic, Rosemary and Parmesan $20; Garlic Chilli Oil, Scallion and Cheddar $20 (Mild, Medium or Hot); Chocolate Croissant Loaf $20; Jalapeño Cheddar Loaf $15; Pumpkin Spice Loaf $20 (limited time: `available_until` is its last pickup day, January 1, 2027) |
 | Pickup schedule | Monday and Wednesday 12 pm to 5 pm; Tuesday, Thursday and Friday 5 pm to 10 pm |
 | Order cutoff | 48 hours before the pickup window starts; no same-day orders |
 | Large order approval | Customer orders over 10 loaves wait for the baker's OK (`orders.approval_loaf_threshold`; null turns it off) |

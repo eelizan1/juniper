@@ -84,11 +84,11 @@ def test_pricing_from_config(settings):
             {"item_key": "chilli_oil_cheddar", "quantity": 1, "variant": "hot"},
         ],
     )
-    assert priced.total == Decimal("35.00")
+    assert priced.total == Decimal("44.00")
     assert priced.loaf_count == 3
     chilli = [line for line in priced.lines if line.item_key == "chilli_oil_cheddar"][0]
     assert chilli.variant == "Hot"  # normalized
-    assert chilli.unit_price == Decimal("15.00")
+    assert chilli.unit_price == Decimal("20.00")
 
 
 def test_pricing_merges_duplicate_lines(settings):
@@ -96,12 +96,12 @@ def test_pricing_merges_duplicate_lines(settings):
         settings,
         [
             {"item_key": "white_sandwich", "quantity": 1},
-            {"item_key": "White Sandwich Loaf", "quantity": 2},
+            {"item_key": "Plain Sourdough Loaf", "quantity": 2},
         ],
     )
     assert len(priced.lines) == 1
     assert priced.lines[0].quantity == 3
-    assert priced.total == Decimal("30.00")
+    assert priced.total == Decimal("36.00")
 
 
 @pytest.mark.parametrize(

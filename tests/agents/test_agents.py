@@ -62,7 +62,7 @@ def test_order_needs_a_second_message_to_confirm(fresh_db, monkeypatch):
             ],
             # The model tries to skip the customer's yes: code must refuse.
             [tool("confirm_pending_action")],
-            [text("That is 2 White Sandwich Loaves, $20.00, Wednesday 12 to 5 pm. Shall I place it?")],
+            [text("That is 2 Plain Sourdough Loaves, $24.00, Wednesday 12 to 5 pm. Shall I place it?")],
             [tool("confirm_pending_action")],
             [text("Done, see you Wednesday!")],
         ],
@@ -88,11 +88,11 @@ def test_order_needs_a_second_message_to_confirm(fresh_db, monkeypatch):
         after_yes = after_yes[after_yes.index(("inbound", "yes please")) + 1 :]
         assert len(after_yes) == 1
         direction, body = after_yes[0]
-        assert direction == "outbound" and "confirmed" in body and "2 x White Sandwich Loaf" in body
+        assert direction == "outbound" and "confirmed" in body and "2 x Plain Sourdough Loaf" in body
         assert "Done, see you" not in body
     with db.session_scope() as s:
         orders = s.scalars(select(Order)).all()
-        assert len(orders) == 1 and str(orders[0].total) == "20.00"
+        assert len(orders) == 1 and str(orders[0].total) == "24.00"
 
 
 def test_agent_failure_alerts_the_baker_without_a_handoff(fresh_db, monkeypatch, settings):
@@ -258,8 +258,8 @@ def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     reply = router.handle_inbound(NEW, "Ana Lee, ana@example.com")
     assert reply == customer_agent.welcome_text(get_settings(), "Ana Lee")
     assert reply.startswith("Thanks, Ana! Here is our menu:")
-    assert "\n- White Sandwich Loaf $10.00\n" in reply
-    assert "\n- Chilli Oil, Green Onion and Cheddar $15.00 (choose Mild, Medium or Hot)\n" in reply
+    assert "\n- Plain Sourdough Loaf $12.00\n" in reply
+    assert "\n- Garlic Chilli Oil, Scallion and Cheddar $20.00 (choose Mild, Medium or Hot)\n" in reply
     # General hours and the notice period, not a list of specific dates.
     assert "\n- Monday and Wednesday, 12 pm to 5 pm\n" in reply
     assert "\n- Tuesday, Thursday and Friday, 5 pm to 10 pm\n" in reply
@@ -526,7 +526,7 @@ def test_order_records_pickup_time_and_payment_method(fresh_db, monkeypatch):
         monkeypatch,
         [
             [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="15:00", payment_method="venmo")],
-            [text("2 White Sandwich Loaves, $20.00, Wednesday at 3 pm, Venmo. Shall I place it?")],
+            [text("2 Plain Sourdough Loaves, $24.00, Wednesday at 3 pm, Venmo. Shall I place it?")],
         ],
     )
     router.handle_inbound(NEW, "2 white loaves wed dec 16 at 3pm, venmo")
@@ -803,3 +803,15 @@ def test_baker_looks_up_orders_by_the_day_they_were_placed(fresh_db, monkeypatch
     assert [o["order_ref"] for o in today["orders"]] == [ref]
     assert today["orders"][0]["created"] == "Sunday, December 13 at 9 am"
     assert earlier["count"] == 0
+
+
+def test_limited_time_item_leaves_the_menu_when_it_can_no_longer_be_ordered(settings):
+    from juniper.agents.customer import welcome_text
+    from tests.conftest import local
+
+    line = "- Pumpkin Spice Loaf $20.00 (limited time, last pickup Friday, January 1)"
+    assert line in welcome_text(settings, "Ana", local(2026, 12, 30, 16, 0))
+    # Friday, January 1 opens at 5 pm, so ordering for it closes 48 hours earlier.
+    after = welcome_text(settings, "Ana", local(2026, 12, 30, 17, 0))
+    assert "Pumpkin" not in after
+    assert "- Plain Sourdough Loaf $12.00" in after

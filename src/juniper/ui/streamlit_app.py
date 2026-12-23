@@ -638,9 +638,11 @@ with tab_orders:
             m_phone = n2.text_input("Phone (optional)")
             m_email = n3.text_input("Email (optional)")
             quantities = {}
-            item_cols = st.columns(len(settings.active_menu()))
-            for col, item in zip(item_cols, settings.active_menu(), strict=True):
-                with col:
+            menu_items = settings.active_menu(today)
+            for i, item in enumerate(menu_items):
+                if i % 3 == 0:  # three items per row
+                    item_cols = st.columns(3)
+                with item_cols[i % 3]:
                     st.markdown(f"**{item.name}** ({formatting.format_money(item.price)})")
                     if item.variants:
                         for v in item.variants:
