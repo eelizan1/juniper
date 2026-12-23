@@ -162,7 +162,24 @@ def test_customer_and_baker_through_propose_then_confirm(session, customer):
     conversations.record_inbound(session, phone, "approve it")
     baker_tools = {t.name: t for t in baker_agent.build_tools(session, baker_conv)}
     assert baker_tools["list_order_approvals"].handler()["count"] == 1
-    proposal = baker_tools["propose_order_approval"].handler(order_ref=result["order_ref"], approve=True)
-    assert "Friday, December 18 at 2 pm" in proposal["summary"]
-    conversations.record_inbound(session, phone, "yes")
-    assert actions.confirm(session, baker_conv, "baker agent")["order_status"] == "CREATED"
+    done = baker_tools["decide_order_approval"].handler(order_ref=result["order_ref"], approve=True)
+    assert done["order_status"] == "CREATED" and baker_conv.pending_action is None
+    assert "confirmed" in texts_to(session)[-1]
+    assert actions.recent_done(session, baker_conv)[-1].endswith(f"Approved {result['order_ref']} (Ana Baker).")
+
+
+def test_a_bare_answer_with_two_waiting_asks_which(session, customer):
+    from juniper.agents import baker as baker_agent
+
+    first, second = request(session, customer), request(session, customer, WED, SIX)
+    phone = get_secrets().baker_phone
+    conv = conversations.get_or_create_conversation(session, phone)
+    decide = {t.name: t for t in baker_agent.build_tools(session, conv)}["decide_order_approval"].handler
+    conversations.record_inbound(session, phone, "Approve!")
+    with pytest.raises(RuleError, match="Ask her which one"):
+        decide(order_ref=first.ref, approve=True)
+    assert first.status == second.status == OrderStatus.PENDING_APPROVAL
+    clock.set_now(local(2026, 12, 13, 9, 1))
+    conversations.record_inbound(session, phone, "decline the Friday one")
+    decide(order_ref=first.ref, approve=False)
+    assert (first.status, second.status) == (OrderStatus.CANCELLED, OrderStatus.PENDING_APPROVAL)

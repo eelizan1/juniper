@@ -5,6 +5,8 @@ stores it on the conversation and returns a summary for the agent to read back. 
 action only runs when the agent calls confirm in a LATER turn, that is after the person
 has sent another message (their yes). Code checks that, so a model cannot skip the
 confirmation, and the rules run again at confirm time in case a cutoff passed meanwhile.
+
+The exception is run_now: the baker's approve or decline is already her answer to a question.
 """
 
 from __future__ import annotations
@@ -54,10 +56,15 @@ def confirm(session: Session, conv: Conversation, actor: str) -> dict:
         raise RuleError("The person has not replied to the summary yet. Ask them to confirm and wait for their answer.")
     conv.pending_action = None
     session.flush()
-    result = _execute(session, conv, pending["kind"], pending["payload"], actor)
+    return run_now(session, conv, pending["kind"], pending["payload"], pending["summary"], actor)
+
+
+def run_now(session: Session, conv: Conversation, kind: str, payload: dict, summary: str, actor: str) -> dict:
+    """Carry out an action and log it for this chat."""
+    result = _execute(session, conv, kind, payload, actor)
     # Remember what was done in this chat. Stored texts hold only the agent's words, not its
     # tool calls, so later turns read this log to know the action really ran.
-    orders.audit(session, actor, "agent_action_done", phone=conv.phone, summary=pending["summary"], result=result)
+    orders.audit(session, actor, "agent_action_done", phone=conv.phone, summary=summary, result=result)
     return result
 
 

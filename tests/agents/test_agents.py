@@ -784,14 +784,12 @@ def test_customer_requests_a_pickup_place_and_the_baker_approves_it(fresh_db, mo
         monkeypatch,
         [
             [tool("list_order_approvals")],
-            [tool("propose_order_approval", order_ref=ref, approve=True)],
-            [text("Approve?")],
+            [tool("decide_order_approval", order_ref=ref, approve=True)],
+            [text("Approved. Ana was texted.")],
         ],
     )
-    router.handle_admin("approve the park pickup")
+    router.handle_admin("approve")  # takes effect at once, with no second yes
     assert ref in fake.tool_results[0]["content"]
-    use(monkeypatch, [[tool("confirm_pending_action")], [text("Done.")]])
-    router.handle_admin("yes")
     with db.session_scope() as s:
         order = s.scalars(select(Order)).one()
         assert order.location == "Roswell Area Park" and order.status.value == "CREATED"

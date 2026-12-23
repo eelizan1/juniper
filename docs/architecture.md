@@ -29,7 +29,8 @@ agent and every other number is a customer.
 - **Nothing changes without a yes.** Every change an agent makes (new order, edit, cancellation,
   status, payment, manual order, message to a customer) is first proposed and stored. Code only
   carries it out after the person has sent another message, and checks the rules again at that
-  point, so a cutoff that passed in the meantime still blocks it.
+  point, so a cutoff that passed in the meantime still blocks it. The one exception is the baker's
+  approve or decline of a waiting order, which is already an answer and applies at once.
 - **Customers only see their own orders.** Orders are looked up by the sender's phone number.
 - **A person is one reply away.** Only when a customer asks to speak with the baker or a person,
   Juniper offers "Reply HANDOFF to speak with Jenna". Juniper never starts a handoff itself. On

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from sqlalchemy.orm import Session
@@ -28,6 +29,13 @@ from juniper.utils.phone import normalize_phone
 
 ACTOR = "baker agent"
 
+# An answer that does not say which order it is for, such as "approve" or "yes please".
+BARE_ANSWER = re.compile(
+    r"^\s*((approved?|declined?|deny|yes|yep|yeah|no|nope|ok|okay|sure|accept|reject|it|that|this|please|thanks|thank you)"
+    r"[\s.,!]*)+$",
+    re.IGNORECASE,
+)
+
 SYSTEM_PROMPT = """You are Juniper, the back-office assistant for {business_name}. You are texting with the baker, \
 who owns the business. She uses you to check orders, move orders through their statuses, record payments \
 at pickup, enter orders by hand (walk-ups, markets, phone calls), message customers, see what to bake, \
@@ -42,7 +50,7 @@ IN_PROGRESS to COMPLETED or CANCELLED.
 
 Rules you must follow:
 - Get every number, total, status and date from tools. Never compute prices yourself.
-- Every change goes through a propose_ tool first. Read back the summary and ask her to confirm. \
+- Every change goes through a propose_ tool first, except approving or declining a waiting order and handoffs. Read back the summary and ask her to confirm. \
 Call confirm_pending_action only after she replies yes in a new message. If she says no, discard it.
 - One proposal can be pending at a time. To do several changes, do them one after another, except \
 availability changes, which take several days or dates in one proposal.
@@ -78,11 +86,12 @@ next customer text. They never move existing orders: if a proposal says orders a
 include that in the read-back so she can decide whether to message those customers.
 - Pickup is usually at {pickup_location}. A customer order for another place, or for a day or time outside the \
 regular pickup hours, waits for her approval the same way as a large order, with the same tools \
-(list_order_approvals, propose_order_approval). One answer covers the whole order: the date, time and place. She \
-can also set an order's pickup place herself with pickup_location. Older confirmed orders may still have a \
-separate location request (list_location_requests, propose_location_decision).
+(list_order_approvals, decide_order_approval). One answer covers the whole order: the date, time and place. She \
+can also set an order's pickup place herself with pickup_location.
+- Approve or decline: her word is the final answer. Call decide_order_approval in the same turn, without reading \
+the order back or asking for a yes, then tell her in one short line that it is done and the customer was \
+texted. If a proposal is also waiting for her yes, a plain yes or no is for that proposal.
 - Large orders: {large_order_rule}
-- When she says approve or decline without saying what, and both an order and a pickup location request are waiting, ask which she means.
 - If a tool fails unexpectedly, tell her plainly what failed.
 
 {history_note}
@@ -275,62 +284,34 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         }
         return actions.propose(session, conv, "change_order", payload, summary)
 
-    def list_location_requests() -> dict:
-        found = orders.pending_location_requests(session)
-        return {
-            "usual_location": settings.pickup_location,
-            "count": len(found),
-            "requests": [baker_view(o) for o in found],
-        }
-
-    def propose_location_decision(order_ref: str, approve: bool, note: str | None = None) -> dict:
-        order = orders.find_order(session, order_ref)
-        if not order.location_pending:
-            raise RuleError(f"Order {order.ref} has no pickup location request waiting for an answer.")
-        if order.awaiting_approval:  # one answer covers the whole order
-            return propose_order_approval(order_ref, approve, note)
-        who = order.customer.name if order.customer and order.customer.name else "the customer"
-        if approve:
-            summary = f"Approve pickup at {order.location_request} for order {order.ref} ({who})."
-        else:
-            summary = (
-                f"Decline pickup at {order.location_request} for order {order.ref} ({who}); "
-                f"pickup stays at {settings.pickup_location}."
-            )
-        if note:
-            summary += f' Adding: "{note.strip()}"'
-        summary += " The customer gets a text with the answer."
-        payload = {"order_ref": order.ref, "approve": bool(approve), "note": (note or "").strip() or None}
-        return actions.propose(session, conv, "location_decision", payload, summary)
-
     def list_order_approvals() -> dict:
-        found = orders.pending_approvals(session)
+        found = _waiting()
         return {
             "approval_threshold": settings.approval_loaf_threshold,
             "count": len(found),
-            "orders": [baker_view(o) for o in found],
+            "orders": [{**baker_view(o), "needs_approval_for": orders.approval_reasons(settings, o)} for o in found],
         }
 
-    def propose_order_approval(order_ref: str, approve: bool, note: str | None = None) -> dict:
+    def _waiting() -> list:
+        """Orders held for her answer, plus older confirmed orders with a separate location request."""
+        return orders.pending_approvals(session) + orders.pending_location_requests(session)
+
+    def decide_order_approval(order_ref: str, approve: bool, note: str | None = None) -> dict:
         order = orders.find_order(session, order_ref)
-        if not order.awaiting_approval:
+        waiting = _waiting()
+        if order.ref not in [o.ref for o in waiting]:
             raise RuleError(f"Order {order.ref} is not waiting for approval.")
-        who = order.customer.name if order.customer and order.customer.name else "the customer"
-        where = order.location_request if order.location_pending else orders.location_text(settings, order)
-        what = (
-            f"order {order.ref} ({who}, {order.loaf_count} loaves: {orders.describe_items(order)}, "
-            f"pickup {baker_view(order)['pickup']} at {where})"
-        )
-        if approve:
-            summary = f"Approve {what}. It is confirmed and the customer gets the confirmation text."
-        elif order.pickup_before_request:
-            summary = f"Decline {what}. It goes back to its earlier pickup and the customer is told."
-        else:
-            summary = f"Decline {what}. It is cancelled and the customer is told."
-        if note:
-            summary += f' Adding: "{note.strip()}"'
-        payload = {"order_ref": order.ref, "approve": bool(approve), "note": (note or "").strip() or None}
-        return actions.propose(session, conv, "order_approval", payload, summary)
+        words = handoff.customer_words(session, conv)
+        if len(waiting) > 1 and words and BARE_ANSWER.match(words[-1]):
+            choices = "; ".join(f"{o.ref} ({o.customer.name or o.customer.phone})" for o in waiting)
+            raise RuleError(f"More than one order is waiting: {choices}. Ask her which one she means.")
+        note = (note or "").strip() or None
+        kind = "order_approval" if order.awaiting_approval else "location_decision"
+        verb = "Approved" if approve else "Declined"
+        summary = f"{verb} {order.ref} ({order.customer.name or order.customer.phone})."
+        payload = {"order_ref": order.ref, "approve": bool(approve), "note": note}
+        result = actions.run_now(session, conv, kind, payload, summary, ACTOR)
+        return {**result, "instructions": "Done. Tell her in one short line; ask for no confirmation."}
 
     def propose_customer_message(body: str, order_ref: str | None = None, phone: str | None = None) -> dict:
         if order_ref:
@@ -534,24 +515,6 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             ["order_ref"],
         ),
         Tool(
-            "list_location_requests",
-            "Older, already confirmed orders with a separate pickup location request waiting for her approval. New "
-            "requests are in list_order_approvals.",
-            {},
-            list_location_requests,
-        ),
-        Tool(
-            "propose_location_decision",
-            "Propose approving or declining a customer's pickup location request. The customer is texted the answer.",
-            {
-                "order_ref": {"type": "string"},
-                "approve": {"type": "boolean"},
-                "note": {"type": "string", "description": "Optional words for the customer, for example a reason"},
-            },
-            propose_location_decision,
-            ["order_ref", "approve"],
-        ),
-        Tool(
             "list_order_approvals",
             "Customer orders waiting for her approval before they are confirmed: over the usual loaf count, or a "
             "different pickup day, time or place.",
@@ -559,16 +522,16 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             list_order_approvals,
         ),
         Tool(
-            "propose_order_approval",
-            "Propose approving (confirms it) or declining a large order or special pickup waiting for her "
-            "approval. Declining cancels it, or puts a changed pickup back to the earlier one. "
-            "The customer is texted the answer.",
+            "decide_order_approval",
+            "Approve or decline a waiting order as soon as she says so, with no read-back or second yes. Approving "
+            "confirms it. Declining cancels it, or puts a changed pickup back to the earlier one. The customer is "
+            "texted the answer.",
             {
                 "order_ref": {"type": "string"},
                 "approve": {"type": "boolean"},
                 "note": {"type": "string", "description": "Optional words for the customer, for example a reason"},
             },
-            propose_order_approval,
+            decide_order_approval,
             ["order_ref", "approve"],
         ),
         Tool(
@@ -672,7 +635,7 @@ def large_order_rule(settings) -> str:
     return (
         f"a customer order of more than {limit} loaves waits for her approval (status PENDING_APPROVAL) after "
         "the customer confirmed the amount, and she gets a text about it. She approves or declines with "
-        "list_order_approvals, then propose_order_approval. If she answers without naming the order and only "
+        "list_order_approvals, then decide_order_approval. If she answers without naming the order and only "
         "one is waiting, use that one; otherwise ask which. Approving confirms it; declining cancels it. The "
         "customer is texted either way. Orders she enters herself never need approval."
     )
