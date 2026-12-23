@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from juniper.config import WEEKDAYS, Availability, PickupWindow, base_settings, use_availability
 from juniper.models import AvailabilitySetting, Order, OrderStatus
-from juniper.services.rules import RuleError, local_today
+from juniper.services.rules import RuleError, local_today, order_deadline_lines
 from juniper.utils.formatting import format_date, format_time
 
 ROW_ID = 1
@@ -176,6 +176,7 @@ def describe(av: Availability, now: datetime, settings) -> dict:
     return {
         "weekly_hours": week_lines(av),
         "order_notice_hours": av.order_cutoff_hours,
+        "order_deadlines": order_deadline_lines(settings),
         "closed_dates": [
             {"date": d.isoformat(), "day": format_date(d), "note": note}
             for d, note in sorted(av.closed_dates.items())

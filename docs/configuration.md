@@ -4,9 +4,9 @@
 
 | Setting | Default |
 | --- | --- |
-| Menu | Plain Sourdough Loaf $12; Roasted Garlic, Rosemary and Parmesan $20; Garlic Chilli Oil, Scallion and Cheddar $20 (Mild, Medium or Hot); Chocolate Croissant Loaf $20; Jalapeño Cheddar Loaf $15; Pumpkin Spice Loaf $20 (limited time: `available_until` is its last pickup day, January 1, 2027) |
-| Pickup schedule | Monday and Wednesday 12 pm to 5 pm; Tuesday, Thursday and Friday 5 pm to 10 pm |
-| Order cutoff | 48 hours before the pickup window starts; no same-day orders |
+| Menu | Plain Sourdough Loaf $12; Roasted Garlic, Rosemary and Parmesan $20; Garlic Chilli Oil, Scallion and Cheddar $20 (Mild, Medium or Hot); Chocolate Croissant Loaf $20; Jalapeño Cheddar Loaf $15; Pumpkin Spice Loaf $20 (limited time: `available_until` is its last possible pickup day, January 1, 2027) |
+| Pickup schedule | Wednesday 12 pm to 5 pm. Other days or times are a special request: the customer replies HANDOFF, and Jenna can enter an order for any day |
+| Order cutoff | 43 hours before the pickup window starts, which is Monday 5 pm for Wednesday pickup; no same-day orders |
 | Large order approval | Customer orders over 10 loaves wait for the baker's OK (`orders.approval_loaf_threshold`; null turns it off) |
 | Weekly loaf limit | Off. When set, caps total loaves across all orders in a Monday to Sunday week |
 | Pickup location | Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076 (`business.pickup_location`) |

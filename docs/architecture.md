@@ -23,7 +23,7 @@ agent and every other number is a customer.
 ## Design principles
 
 - **The AI drafts, code decides.** Agents can only call tools. Prices and totals come from
-  `config.yaml` through `rules.price_items`. Pickup windows, the 48 hour cutoff and the no
+  `config.yaml` through `rules.price_items`. Pickup windows, the order cutoff and the no
   same-day rule come from `rules.check_pickup_date`. Status changes go through
   `rules.check_transition`.
 - **Nothing changes without a yes.** Every change an agent makes (new order, edit, cancellation,

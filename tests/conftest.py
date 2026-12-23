@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from juniper.config import get_settings, use_availability
+from juniper.config import base_settings, get_settings, use_availability
 from juniper.models import database as db
 from juniper.services import messaging, orders
 from juniper.utils import clock
@@ -78,3 +78,17 @@ def customer(session):
     c = orders.get_or_create_customer(session, PHONE)
     orders.update_customer_details(session, c, "customer agent", name="Ana Baker", email="ana@example.com")
     return c
+
+
+@pytest.fixture
+def five_day_week():
+    """A Monday to Friday schedule with two windows and 48 hours of notice, for tests of the general rules
+    that should not depend on the bakery's current hours in config.yaml."""
+    s = base_settings()
+    before = (s.schedule, s.order_cutoff_hours)
+    schedule = {0: "afternoon", 1: "evening", 2: "afternoon", 3: "evening", 4: "evening"}
+    object.__setattr__(s, "schedule", schedule)  # Settings is frozen
+    object.__setattr__(s, "order_cutoff_hours", 48)
+    yield s
+    object.__setattr__(s, "schedule", before[0])
+    object.__setattr__(s, "order_cutoff_hours", before[1])

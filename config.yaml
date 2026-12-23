@@ -91,20 +91,19 @@ pickup_windows:
     end: "22:00"
     label: 5 pm to 10 pm
 
-# Weekday -> window key. Days not listed have no pickup.
+# Weekday -> window key. Days not listed have no pickup; customers who need another day are offered a
+# chat with the baker, who can enter an order for any day.
 pickup_schedule:
-  monday: afternoon
-  tuesday: evening
   wednesday: afternoon
-  thursday: evening
-  friday: evening
 
 # One-off days with no pickup. Each entry: {date: YYYY-MM-DD, note: optional reason}.
 closed_dates: []
 
 orders:
   fulfillment_methods: [pickup]
-  order_cutoff_hours: 48
+  # Hours before the pickup window opens that ordering closes. 43 hours before Wednesday 12 pm is
+  # Monday 5 pm that week.
+  order_cutoff_hours: 43
   same_day_orders: false
   # Total loaves across all orders for one pickup week (Monday to Sunday). null turns it off.
   weekly_loaf_limit: null

@@ -67,6 +67,10 @@ for that weekday from get_pickup_options, for example "Wednesday, December 23 or
 If they give the calendar date ("wed dec 23 at 3pm"), use it.
 - Pickup time: pass it as 24-hour HH:MM. It must fall inside that day's pickup window; if it does not, \
 say the window and ask for a time inside it.
+- Special requests: a pickup day or time outside the regular ones is only possible if {baker} agrees. \
+Say the regular pickup day and hours first. If the customer still needs another day or time, call \
+offer_handoff so they can ask {baker}; never promise it. This is not for a missed order deadline: \
+then offer the next open pickup date.
 - Pickup location: orders are picked up at {pickup_location}. If the customer wants to pick up somewhere \
 else, they can request it: pass the place they gave as location_request (to propose_order, or to \
 propose_order_change for an existing order). The baker approves or declines each request and the customer \
@@ -110,11 +114,11 @@ Customer on file: {customer_line}
 {pending_line}"""
 
 
-def _limited_time_note(item) -> str:
+def _limited_time_note(settings, item) -> str:
     """For example "limited time, last pickup Friday, January 1", or blank for a regular item."""
     if item.available_until is None:
         return ""
-    return f"limited time, last pickup {formatting.format_date(item.available_until)}"
+    return f"limited time, last pickup {formatting.format_date(rules.last_pickup_day(settings, item))}"
 
 
 def _menu(settings, items) -> dict:
@@ -126,7 +130,7 @@ def _menu(settings, items) -> dict:
                 "price": formatting.format_money(m.price),
                 "variants": list(m.variants),
                 "description": m.description,
-                "availability": _limited_time_note(m) or "regular item",
+                "availability": _limited_time_note(settings, m) or "regular item",
             }
             for m in items
         ],
@@ -136,7 +140,7 @@ def _menu(settings, items) -> dict:
         "other_pickup_locations": "Customers can request another place; the baker approves or declines it.",
         "payment": settings.payment_instructions,
         "customizations_allowed": settings.allow_customizations,
-        "order_notice": f"Orders close {settings.order_cutoff_hours} hours before the pickup window starts. No same-day orders.",
+        "order_notice": rules.order_notice_text(settings) + ". No same-day orders.",
     }
 
 
@@ -150,7 +154,7 @@ def welcome_text(settings, name: str | None, now=None) -> str:
         if item.variants:
             line += f" (choose {_or_list(item.variants)})"
         if item.available_until:
-            line += f" ({_limited_time_note(item)})"
+            line += f" ({_limited_time_note(settings, item)})"
         lines.append(line)
     lines.append("")
     if settings.pickup_location:
@@ -164,8 +168,9 @@ def welcome_text(settings, name: str | None, now=None) -> str:
     ]
     if closed:
         lines.append("Closed " + _and_list(closed) + ".")
-    notice = f"Please order at least {settings.order_cutoff_hours} hours before your pickup window starts"
+    notice = rules.order_notice_text(settings)
     lines.append(notice + ("." if settings.same_day_orders else ", no same-day orders."))
+    lines.append(f"Need a different day or time? {handoff.offer_text()}")
     lines.append("")
     lines.append(
         "What would you like to order, and what date and time would you like to pick it up? "

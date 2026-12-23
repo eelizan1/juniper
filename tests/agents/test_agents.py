@@ -4,6 +4,7 @@ import json
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
 from sqlalchemy import select
 
 from juniper.agents import base
@@ -261,10 +262,11 @@ def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     assert "\n- Plain Sourdough Loaf $12.00\n" in reply
     assert "\n- Garlic Chilli Oil, Scallion and Cheddar $20.00 (choose Mild, Medium or Hot)\n" in reply
     # General hours and the notice period, not a list of specific dates.
-    assert "\n- Monday and Wednesday, 12 pm to 5 pm\n" in reply
-    assert "\n- Tuesday, Thursday and Friday, 5 pm to 10 pm\n" in reply
-    assert "at least 48 hours before your pickup window starts, no same-day orders" in reply
-    assert "December" not in reply
+    assert "\n- Wednesday, 12 pm to 5 pm\n" in reply
+    assert "Please order before Monday at 5 pm for Wednesday pickup, no same-day orders." in reply
+    assert "Need a different day or time? Reply HANDOFF to speak with Jenna." in reply
+    # The only date is the pumpkin spice loaf's last pickup day.
+    assert reply.count("December") == 1
     assert "what date and time would you like to pick it up?" in reply
     assert reply.endswith("how would you like to pay at pickup: Cash or Venmo (@Still_Jenna)?")
 
@@ -783,6 +785,7 @@ def test_welcome_text_names_the_pickup_location(settings):
     )
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_baker_looks_up_orders_by_the_day_they_were_placed(fresh_db, monkeypatch):
     from juniper.services import orders
 
@@ -809,9 +812,9 @@ def test_limited_time_item_leaves_the_menu_when_it_can_no_longer_be_ordered(sett
     from juniper.agents.customer import welcome_text
     from tests.conftest import local
 
-    line = "- Pumpkin Spice Loaf $20.00 (limited time, last pickup Friday, January 1)"
-    assert line in welcome_text(settings, "Ana", local(2026, 12, 30, 16, 0))
-    # Friday, January 1 opens at 5 pm, so ordering for it closes 48 hours earlier.
-    after = welcome_text(settings, "Ana", local(2026, 12, 30, 17, 0))
+    line = "- Pumpkin Spice Loaf $20.00 (limited time, last pickup Wednesday, December 30)"
+    assert line in welcome_text(settings, "Ana", local(2026, 12, 28, 16, 59))
+    # Ordering for Wednesday, December 30 closes on Monday, December 28 at 5 pm.
+    after = welcome_text(settings, "Ana", local(2026, 12, 28, 17, 0))
     assert "Pumpkin" not in after
     assert "- Plain Sourdough Loaf $12.00" in after

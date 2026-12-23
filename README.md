@@ -19,7 +19,7 @@ For customers
   too when customer emails are on).
 - Ask about the menu, prices, pickup days and availability.
 - Place, look up, change or cancel an order. Juniper reads back a summary and waits for a yes.
-- Only valid pickup slots are offered, at least 48 hours ahead, never the same day. If a date is
+- Only valid pickup slots are offered, before the order deadline (Monday 5 pm for Wednesday pickup), never the same day. If a date is
   too soon, Juniper suggests the next open dates.
 - Confirmation by text with items, total, pickup window and payment details. Customer emails are
   off for now (`orders.confirmation_channels` in config.yaml); the baker gets an email for every
@@ -71,7 +71,7 @@ In the Text simulator tab, choose who is texting.
 As a new customer:
 1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name.
    Send it, and Juniper replies with the menu, prices and heat options, the general pickup hours and
-   the 48-hour notice, and asks what you would like, the pickup date and time, and how you will pay.
+   the order deadline, and asks what you would like, the pickup date and time, and how you will pay.
    Answer with something like "2 white loaves, wed dec 23 at 3pm, venmo". If you leave out the calendar
    date ("wed at 3pm"), Juniper asks which Wednesday. Every order records a pickup time and a payment
    method; orders the baker enters through the Admin assistant need a payment method too. These onboarding texts are written by code

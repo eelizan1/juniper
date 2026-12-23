@@ -68,6 +68,7 @@ def test_create_order_prices_notifies_and_audits(session, customer):
     assert "order_created" in actions_logged
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_customer_order_rejected_after_cutoff(session, customer):
     with pytest.raises(RuleError, match="closed"):
         orders.create_order(
@@ -108,6 +109,7 @@ def test_full_lifecycle(session, customer):
         orders.set_status(session, order, OrderStatus.CANCELLED, actor="baker")
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_change_order_reprices(session, customer):
     order = orders.create_order(
         session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent"
@@ -261,6 +263,7 @@ def test_failed_email_keeps_the_order(session, customer):
     assert "email_failed" in [a.action for a in session.scalars(select(AuditLog)).all()]
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_orders_can_be_listed_by_the_local_day_they_were_created(session, customer):
     def place(*when):
         clock.set_now(local(*when))
@@ -287,9 +290,9 @@ def test_orders_can_be_listed_by_the_local_day_they_were_created(session, custom
 
 def test_limited_time_item_ends_after_its_last_pickup_day(session, customer):
     pumpkin = [{"item_key": "pumpkin_spice", "quantity": 1}]
-    order = orders.create_order(session, customer, pumpkin, date(2027, 1, 1), actor="customer agent")
+    order = orders.create_order(session, customer, pumpkin, date(2026, 12, 30), actor="customer agent")
     assert order.total == Decimal("20.00")
-    with pytest.raises(RuleError, match="last pickup day for it is Friday, January 1"):
-        orders.create_order(session, customer, pumpkin, date(2027, 1, 4), actor="customer agent")
+    with pytest.raises(RuleError, match="last pickup day for it is Wednesday, December 30"):
+        orders.create_order(session, customer, pumpkin, date(2027, 1, 6), actor="customer agent")
     with pytest.raises(RuleError, match="last pickup day"):
-        orders.change_order(session, order, actor="customer agent", by_customer=True, pickup_date=date(2027, 1, 4))
+        orders.change_order(session, order, actor="customer agent", by_customer=True, pickup_date=date(2027, 1, 6))

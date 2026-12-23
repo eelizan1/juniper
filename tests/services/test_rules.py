@@ -15,6 +15,8 @@ MON, TUE, WED, THU, FRI, SAT, SUN = (date(2026, 12, d) for d in range(14, 21))
 # ---------------------------------------------------------------- pickup days
 
 
+@pytest.mark.usefixtures("five_day_week")
+@pytest.mark.usefixtures("five_day_week")
 def test_pickup_windows_follow_schedule(settings):
     assert rules.window_for_date(settings, MON).key == "afternoon"
     assert rules.window_for_date(settings, TUE).key == "evening"
@@ -44,10 +46,12 @@ def test_weekend_is_not_a_pickup_day(settings):
         (FRI, local(2026, 12, 16, 17)),  # Friday 5 pm -> Wednesday 5 pm
     ],
 )
+@pytest.mark.usefixtures("five_day_week")
 def test_cutoff_table_from_spec(settings, pickup, order_by):
     assert rules.order_cutoff(settings, pickup) == order_by
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_cutoff_boundary(settings):
     cutoff = local(2026, 12, 13, 17)  # Tuesday pickup
     assert rules.check_pickup_date(settings, TUE, cutoff - timedelta(minutes=1)).ok
@@ -64,6 +68,7 @@ def test_past_dates_rejected(settings):
     assert not rules.check_pickup_date(settings, MON, local(2026, 12, 20, 9)).ok
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_next_pickup_dates_skip_closed_days(settings):
     # Sunday 9 am: Monday closed (Sat noon), Tuesday still open until Sunday 5 pm.
     days = rules.next_pickup_dates(settings, local(2026, 12, 13, 9), 3)
@@ -153,6 +158,7 @@ def test_transitions(current, new, allowed):
             rules.check_transition(current, new)
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_customer_can_modify_only_created_before_cutoff(settings):
     now = local(2026, 12, 13, 9)
     rules.check_customer_can_modify(settings, OrderStatus.CREATED, TUE, now)
@@ -187,8 +193,33 @@ def test_parse_time():
         rules.parse_time("3pm")
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_availability_lines(settings):
     assert rules.availability_lines(settings) == [
         "Monday and Wednesday, 12 pm to 5 pm",
         "Tuesday, Thursday and Friday, 5 pm to 10 pm",
     ]
+
+
+# ---------------------------------------------------------------- the bakery's current hours
+
+
+def test_wednesday_pickup_closes_monday_at_5pm(settings):
+    assert rules.availability_lines(settings) == ["Wednesday, 12 pm to 5 pm"]
+    deadline = local(2026, 12, 14, 17)
+    assert rules.order_cutoff(settings, WED) == deadline
+    assert rules.check_pickup_date(settings, WED, deadline - timedelta(minutes=1)).ok
+    late = rules.check_pickup_date(settings, WED, deadline)
+    assert not late.ok and "closed at Monday, December 14 at 5 pm" in late.reason
+    assert rules.next_pickup_dates(settings, deadline, 1) == [date(2026, 12, 23)]
+    for day in (MON, TUE, THU, FRI, SAT, SUN):
+        assert rules.window_for_date(settings, day) is None
+
+
+def test_order_notice_names_the_deadline_for_one_pickup_day(settings):
+    assert rules.order_notice_text(settings) == "Please order before Monday at 5 pm for Wednesday pickup"
+
+
+@pytest.mark.usefixtures("five_day_week")
+def test_order_notice_is_in_hours_for_several_pickup_days(settings):
+    assert rules.order_notice_text(settings) == "Please order at least 48 hours before your pickup window starts"

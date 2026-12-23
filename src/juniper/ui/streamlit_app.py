@@ -772,6 +772,8 @@ with tab_availability:
         )
         same_day = "same-day orders allowed" if settings.same_day_orders else "no same-day orders"
         st.markdown(f"**Order notice:** {av.order_cutoff_hours} hours before the pickup window starts ({same_day}).")
+        for line in rules.order_deadline_lines(settings):
+            st.caption(f"Order before {line}.")
     with right:
         st.markdown("**Closed dates**")
         closed = rules.upcoming_closed_dates(settings, now, days=366)

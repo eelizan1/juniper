@@ -24,6 +24,7 @@ def test_first_load_seeds_from_config(session, settings):
     assert availability.from_data(availability.to_data(av)) == av
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_saved_changes_are_what_the_next_refresh_sees(session):
     av = availability.set_notice(availability.load(session), 72)
     availability.save(session, av, "baker agent")
@@ -35,6 +36,7 @@ def test_saved_changes_are_what_the_next_refresh_sees(session):
     assert get_settings().business_name == "Juniper Sourdough"
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_reset_to_config(session):
     availability.save(session, availability.set_notice(availability.load(session), 24), "baker agent")
     availability.reset_to_config(session, "command line")
@@ -64,6 +66,7 @@ def test_bad_notice_is_refused(session):
         availability.set_notice(availability.load(session), "soon")
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_closed_date_is_not_a_pickup_day(session):
     av = availability.set_closed_date(availability.load(session), XMAS, "Christmas")
     availability.save(session, av, "baker agent")
@@ -77,6 +80,7 @@ def test_closed_date_is_not_a_pickup_day(session):
     assert rules.window_for_date(get_settings(), XMAS).key == "evening"
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_closing_a_weekday_and_changing_notice_apply_to_the_rules(session):
     av = availability.close_weekday(availability.load(session), TUE.weekday())
     av = availability.set_notice(av, 24)
@@ -87,6 +91,7 @@ def test_closing_a_weekday_and_changing_notice_apply_to_the_rules(session):
     assert "Tuesday" not in " ".join(rules.availability_lines(s))
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_welcome_text_lists_upcoming_closed_days(session):
     from juniper.agents import customer
 
