@@ -568,7 +568,7 @@ with tab_orders:
                 f"pickup {orders.pickup_text(settings, order.pickup_date, window_label(order.pickup_window) if order.pickup_window else None, order.pickup_time)}"
                 f" at {orders.location_text(settings, order)}"
             )
-            requested = order.location_request if order.location_pending else None
+            requested = order.location_request if order.location_pending and not order.awaiting_approval else None
             needs_ok = order.awaiting_approval
             why = ", ".join(orders.approval_reasons(settings, order))
             if_declined = "puts it back to its earlier pickup" if order.pickup_before_request else "cancels it"

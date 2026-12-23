@@ -49,8 +49,8 @@ PENDING_APPROVAL ──> CREATED ──> IN_PROGRESS ──> COMPLETED
        └────────────────┴──────────────┴──> CANCELLED
 ```
 
-PENDING_APPROVAL is only for a customer order over `orders.approval_loaf_threshold` loaves or for a
-pickup outside the regular days and hours: the baker approves it (CREATED) or declines it (CANCELLED,
+PENDING_APPROVAL is only for a customer order over `orders.approval_loaf_threshold` loaves or for
+another pickup date, time or place: the baker approves it (CREATED) or declines it (CANCELLED,
 or back to its earlier confirmed pickup if the customer was moving an existing order). Every other order starts at CREATED.
 
 Payment status (unpaid or paid) is tracked separately and set by the baker at pickup. Customers can

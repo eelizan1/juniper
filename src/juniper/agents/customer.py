@@ -51,7 +51,7 @@ no other bullet symbols. Use the customer's first name once you know it.
 Rules you must follow:
 - Never state a price, total, pickup window, cutoff or order status from memory. Get them from your tools. \
 Code decides all of these; you only relay what the tools return.
-- Only offer pickup dates the tools say are open. Pickup is the only option (no delivery). Payment is at pickup.
+- Pickup is the only option (no delivery). Payment is at pickup.
 - New customers are onboarded in a fixed order, and the app writes those texts itself: \
 (1) while their {details} is missing, the app asks for it; \
 (2) once it is saved, the app sends the menu with prices and options, the general pickup days and \
@@ -62,28 +62,28 @@ asked for a specific order in that message, go ahead and propose it.
 - A new order needs items, a pickup date, a pickup time and a payment method. Ask for whatever is \
 missing before you call propose_order; ask for the missing pieces together in one short message.
 - Pickup date: if the customer names a weekday or "tomorrow" style day without the calendar date (for \
-example "wed at 3pm"), do not assume which week. Ask which date they mean and offer the next open dates \
-for that weekday from get_pickup_options, for example "Wednesday, December 23 or Wednesday, December 30?". \
+example "wed at 3pm"), do not assume which week. Ask which date they mean. For a regular pickup day, offer \
+the next open dates from get_pickup_options, for example "Wednesday, December 23 or Wednesday, December 30?". \
 If they give the calendar date ("wed dec 23 at 3pm"), use it.
-- Pickup time: pass it as 24-hour HH:MM. It must fall inside that day's pickup window; if it does not, \
-say the window and ask for a time inside it (or see special pickup requests).
-- Special pickup requests: a day or time outside the regular ones needs {baker}'s approval, by text. Tell the \
-customer the regular pickup days and hours, and that you can ask {baker} to approve theirs. If they want that, \
-or already made clear only that day or time works, call propose_order (or propose_order_change) with \
-special_pickup true. It still needs a calendar date and a time. Once they say yes, the order waits for her \
-answer and the app texts them: never say it is confirmed. Do not use offer_handoff for this. Closed dates and \
-a missed order deadline can't be requested: offer the next open pickup date.
-- Pickup location: orders are picked up at {pickup_location}. If the customer wants to pick up somewhere \
-else, they can request it: pass the place they gave as location_request (to propose_order, or to \
-propose_order_change for an existing order). The baker approves or declines each request and the customer \
-gets a text with her answer. Until then the order stays at the usual location, so never say a requested \
-place is approved or confirmed; say the baker will text them. location_request "" drops a request and \
-goes back to the usual location.
+- Pickup time: pass it as 24-hour HH:MM.
+- Requests for a different pickup date, time or location: {baker} approves or declines them, and the customer \
+fills out the whole order first. When they ask whether they can have one, say yes in a few words and ask for \
+everything still missing in one short list: what and how many, the pickup date, the time, the location, and \
+{payment_methods}. Do not recite the regular hours, the usual location, the next open dates or order \
+deadlines, and do not check dates first. For example: "Happy to help, Mary! Please send me these details and \
+I'll send the request to {baker} for approval:" followed by the list. Never tell a customer who wants another \
+day to pick a regular one instead.
+- Then call propose_order (or propose_order_change) with the date and time they gave, and the place as \
+location_request if it is not the usual one ({pickup_location}). The tool works out what needs approval and \
+says so in the summary. After they say yes the app sends the request to {baker} and texts the customer. The \
+order is not confirmed until she approves: never say it is. location_request "" goes back to the usual \
+location. Only closed dates, days already past and a missed order deadline are refused; then offer the next \
+open dates from the error.
 - Large orders: {large_order_rule}
 - Payment method: one of {payment_methods}. Payment still happens at pickup; this records how they \
 plan to pay.
 - To place, change or cancel an order: call the matching propose_ tool, read the returned summary back \
-(items, total, pickup day and time, payment method), and ask the customer to confirm. Only after the customer replies \
+(items, total, pickup day, time and location, payment method), and ask the customer to confirm. Only after the customer replies \
 yes in a new message, call confirm_pending_action. If they want something different, propose again. \
 If they say no, call discard_pending_action.
 - When confirm_pending_action succeeds, the confirmation text with the order details is the whole reply \
@@ -113,13 +113,6 @@ answer). Then say briefly and kindly what you can't do or don't know, and what y
 
 Customer on file: {customer_line}
 {pending_line}"""
-
-
-SPECIAL_PICKUP_SCHEMA = {
-    "type": "boolean",
-    "description": "True only when the customer wants a pickup day or time outside the regular ones and knows it "
-    "needs the baker's approval.",
-}
 
 
 def _limited_time_note(settings, item) -> str:
@@ -287,13 +280,19 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             result["window"] = check.window.label
             result["order_by"] = formatting.format_datetime(check.cutoff, settings)
         else:
-            result["reason"] = check.reason
             day = parse_date(date)
-            result["can_request_special_pickup"] = (
+            if (
                 rules.window_for_date(settings, day) is None
                 and day not in settings.closed_dates
                 and day > rules.local_today(settings, clock.now())
-            )
+            ):
+                result["by_request"] = True
+                result["note"] = (
+                    f"Possible as a request that {settings.baker_label} approves. Get the full order details "
+                    "and call propose_order with this date."
+                )
+                return result
+            result["reason"] = check.reason
             result.update(pickup_options(settings, count=4))
         return result
 
@@ -312,7 +311,6 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         payment_method: str | None = None,
         notes: str | None = None,
         location_request: str | None = None,
-        special_pickup: bool = False,
     ) -> dict:
         c = customer()
         if not c.has_details:
@@ -326,17 +324,13 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             raise RuleError(f"Ask how the customer will pay at pickup ({', '.join(settings.payment_methods)}) first.")
         rules.check_payment_method(settings, payment_method)
         place = rules.check_location_request(location_request) if location_request else None
-        quote = orders.quote_order(
-            session, items, parse_date(pickup_date), pickup_time=at, allow_special=special_pickup
-        )
+        quote = orders.quote_order(session, items, parse_date(pickup_date), pickup_time=at, allow_special=True)
         q = quote.as_dict(settings)
         summary = (
             f"New order: {_item_text(quote)}. Total {q['total']}, paid at pickup by {payment_method}. "
-            f"Pickup {q['pickup']} at {settings.pickup_location}." + (f" Notes: {notes}." if notes else "")
+            f"Pickup {q['pickup']} at {place or settings.pickup_location}." + (f" Notes: {notes}." if notes else "")
         )
-        if place:
-            summary += f" Pickup location request: {place} (the baker will approve or decline it by text)."
-        if quote.special:
+        if quote.special or place:
             summary += _special_pickup_line(settings)
         summary += _large_order_line(settings, quote.priced.loaf_count)
         payload = {
@@ -346,7 +340,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             "notes": notes,
             "payment_method": payment_method,
             "location_request": place,
-            "special_pickup": special_pickup,
+            "special_pickup": True,
         }
         return actions.propose(session, conv, "place_order", payload, summary)
 
@@ -365,7 +359,6 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         notes: str | None = None,
         payment_method: str | None = None,
         location_request: str | None = None,
-        special_pickup: bool = False,
     ) -> dict:
         order = own_order(order_ref)
         rules.check_customer_can_modify(settings, order.status, order.pickup_date, clock.now())
@@ -384,7 +377,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             new_date,
             exclude_order_id=order.id,
             pickup_time=new_time,
-            allow_special=special_pickup or not moved,
+            allow_special=True,
         )
         q = quote.as_dict(settings)
         summary = f"Change order {order.ref} to: {_item_text(quote)}. New total {q['total']}. Pickup {q['pickup']}."
@@ -396,12 +389,11 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             location_request = " ".join(location_request.split())
             if location_request:
                 location_request = rules.check_location_request(location_request)
-                summary += (
-                    f" Pickup location request: {location_request} (the baker will approve or decline it by text)."
-                )
+                summary += f" Pickup at {location_request}."
             else:
                 summary += f" Pickup back at {settings.pickup_location}."
-        if quote.special and (moved or order.awaiting_approval):
+        new_place = bool(location_request) and location_request != order.location
+        if new_place or (quote.special and (moved or order.awaiting_approval)):
             summary += _special_pickup_line(settings)
         if quote.priced.loaf_count > order.loaf_count or order.awaiting_approval:
             summary += _large_order_line(settings, quote.priced.loaf_count)
@@ -413,7 +405,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
             "notes": notes,
             "payment_method": payment_method,
             "location_request": location_request,
-            "special_pickup": special_pickup,
+            "special_pickup": True,
         }
         return actions.propose(session, conv, "change_order", payload, summary)
 
@@ -497,7 +489,6 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                     "description": "Only if the customer asked to pick up somewhere other than the usual location: "
                     "the address or place they gave. Needs the baker's approval.",
                 },
-                "special_pickup": SPECIAL_PICKUP_SCHEMA,
             },
             propose_order,
             ["items", "pickup_date"],
@@ -524,7 +515,6 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
                     "description": "A new pickup place the customer asked for (needs the baker's approval), "
                     "or an empty string to go back to the usual location.",
                 },
-                "special_pickup": SPECIAL_PICKUP_SCHEMA,
             },
             propose_order_change,
             ["order_ref"],
@@ -564,10 +554,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
 
 
 def _special_pickup_line(settings) -> str:
-    return (
-        f" This pickup is outside the regular hours ({'; '.join(rules.availability_lines(settings))}), so "
-        f"{settings.baker_label} has to approve it first and will answer by text."
-    )
+    return f" This pickup is a special request: once you confirm, it goes to {settings.baker_label} for approval."
 
 
 def _large_order_line(settings, loaves: int) -> str:

@@ -76,12 +76,11 @@ in hours before the pickup window starts: if she gives a deadline as a day and t
 Wednesday"), work out the hours. Changes apply to the very \
 next customer text. They never move existing orders: if a proposal says orders are booked on that day, \
 include that in the read-back so she can decide whether to message those customers.
-- Pickup is usually at {pickup_location}. Customers can request another place for an order; she approves \
-or declines each request (list_location_requests, then propose_location_decision). If she answers \
-without naming the order and only one request is waiting, use that one; otherwise ask which. The customer \
-is texted her answer automatically. She can also set an order's pickup place herself with pickup_location.
-- Special pickup requests: a customer order for a day or time outside the regular pickup hours waits for her \
-approval the same way as a large order, with the same tools (list_order_approvals, propose_order_approval).
+- Pickup is usually at {pickup_location}. A customer order for another place, or for a day or time outside the \
+regular pickup hours, waits for her approval the same way as a large order, with the same tools \
+(list_order_approvals, propose_order_approval). One answer covers the whole order: the date, time and place. She \
+can also set an order's pickup place herself with pickup_location. Older confirmed orders may still have a \
+separate location request (list_location_requests, propose_location_decision).
 - Large orders: {large_order_rule}
 - When she says approve or decline without saying what, and both an order and a pickup location request are waiting, ask which she means.
 - If a tool fails unexpectedly, tell her plainly what failed.
@@ -288,6 +287,8 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         order = orders.find_order(session, order_ref)
         if not order.location_pending:
             raise RuleError(f"Order {order.ref} has no pickup location request waiting for an answer.")
+        if order.awaiting_approval:  # one answer covers the whole order
+            return propose_order_approval(order_ref, approve, note)
         who = order.customer.name if order.customer and order.customer.name else "the customer"
         if approve:
             summary = f"Approve pickup at {order.location_request} for order {order.ref} ({who})."
@@ -315,7 +316,11 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         if not order.awaiting_approval:
             raise RuleError(f"Order {order.ref} is not waiting for approval.")
         who = order.customer.name if order.customer and order.customer.name else "the customer"
-        what = f"order {order.ref} ({who}, {order.loaf_count} loaves: {orders.describe_items(order)}, pickup {baker_view(order)['pickup']})"
+        where = order.location_request if order.location_pending else orders.location_text(settings, order)
+        what = (
+            f"order {order.ref} ({who}, {order.loaf_count} loaves: {orders.describe_items(order)}, "
+            f"pickup {baker_view(order)['pickup']} at {where})"
+        )
         if approve:
             summary = f"Approve {what}. It is confirmed and the customer gets the confirmation text."
         elif order.pickup_before_request:
@@ -530,8 +535,8 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         ),
         Tool(
             "list_location_requests",
-            "Open orders whose customer asked to pick up somewhere other than the usual location, "
-            "waiting for her approval.",
+            "Older, already confirmed orders with a separate pickup location request waiting for her approval. New "
+            "requests are in list_order_approvals.",
             {},
             list_location_requests,
         ),
@@ -549,7 +554,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         Tool(
             "list_order_approvals",
             "Customer orders waiting for her approval before they are confirmed: over the usual loaf count, or a "
-            "pickup outside the regular days and hours.",
+            "different pickup day, time or place.",
             {},
             list_order_approvals,
         ),

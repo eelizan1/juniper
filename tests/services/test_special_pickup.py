@@ -46,7 +46,7 @@ def test_another_day_waits_for_the_baker(session, customer):
     order = request(session, customer)
     assert order.status == OrderStatus.PENDING_APPROVAL
     (text,) = texts_to(session)
-    assert "Pickups outside our regular days and hours need Jenna's approval, so it is not confirmed yet" in text
+    assert "Your request for a different pickup date was sent to Jenna for approval, so it is not confirmed yet" in text
     assert "loaves need" not in text
     baker = texts_to(session, get_secrets().baker_phone)[-1]
     assert "Friday, December 18 at 2 pm" in baker and "outside your regular hours (Wednesday, 12 pm to 5 pm)" in baker
@@ -147,11 +147,12 @@ def test_customer_and_baker_through_propose_then_confirm(session, customer):
     conv = conversations.get_or_create_conversation(session, PHONE)
     conversations.record_inbound(session, PHONE, "can I pick up Friday Dec 18 at 2?")
     tools = {t.name: t for t in customer_agent.build_tools(session, conv)}
-    assert tools["check_pickup_date"].handler(date=FRI.isoformat())["can_request_special_pickup"] is True
+    check = tools["check_pickup_date"].handler(date=FRI.isoformat())
+    assert check["by_request"] is True and "open_pickup_dates" not in check  # nothing to recite
     summary = tools["propose_order"].handler(
-        items=loaves(), pickup_date=FRI.isoformat(), pickup_time="14:00", payment_method="cash", special_pickup=True
+        items=loaves(), pickup_date=FRI.isoformat(), pickup_time="14:00", payment_method="cash"
     )["summary"]
-    assert "Jenna has to approve it first" in summary
+    assert "once you confirm, it goes to Jenna for approval" in summary
     conversations.record_inbound(session, PHONE, "yes")
     result = actions.confirm(session, conv, AGENT)
     assert result["status"] == "waiting_for_baker_approval"

@@ -30,35 +30,26 @@ several chats connected she starts a reply with the customer's name ("Ana: ...")
 it cannot tell who a reply is for. She texts "end" to give the chat back. A chat with no texts either
 way for 30 minutes goes back to Juniper on the customer's next text, and she is told.
 
-## Custom pickup locations need the baker's OK
+## Another pickup date, time or location needs the baker's OK
 
-Every order is picked up at `business.pickup_location` unless the baker says otherwise. A customer can
-ask for another place when ordering or later (until the change deadline). The order is still placed
-right away, at the usual location, and:
+Pickup is at `business.pickup_location` in the regular days and hours. A customer can ask for another
+date, time or place, or all of them, when ordering or later (until the change deadline). Juniper asks for
+the full order details, reads the order back, and once the customer says yes:
 
-- the customer's confirmation text says the request is waiting for the baker;
-- the baker's order text and email show the requested place;
-- the baker approves or declines by texting the assistant ("approve the park pickup for J-4F7Q2K"),
-  or with the Approve and Decline buttons on the Orders tab, where waiting requests are listed;
-- the customer gets a text with her answer (and an optional note). Declined orders stay at the
-  usual location.
+- the order is saved as `PENDING_APPROVAL`, and the customer is texted that the request went to Jenna and
+  the order is not confirmed yet;
+- the baker's order text and email show what was asked for. One answer covers the whole order: she
+  approves or declines by texting the assistant ("approve J-4F7Q2K") or with the buttons on the Orders tab;
+- approving moves it to `CREATED` and the customer gets the usual confirmation text;
+- declining cancels a new order. If the customer was changing an order that was already confirmed, it
+  keeps its earlier pickup (`orders.pickup_before_request`). The customer is texted either way.
 
-Orders the baker enters or changes herself can name any place, with no approval step. Each order
+Closed dates, today and past days can't be requested, and a regular pickup day keeps its order deadline.
+
+Orders the baker enters or changes herself can name any day and place, with no approval step. Each order
 stores where it is picked up in `orders.location` (the usual location unless she set or approved
 another), plus the customer's request in `location_request` and her answer in `location_status`.
 Orders from before the column existed are filled in with the usual location on startup.
-
-## Other pickup days and times need the baker's OK
-
-A customer can ask for a pickup outside the regular days and hours, with a date and a time:
-
-- the order is saved as `PENDING_APPROVAL`, and the customer is texted that it is not confirmed yet;
-- the baker's order text and email say it is a special request. She approves or declines by texting the
-  assistant or with the buttons on the Orders tab, the same way as a large order;
-- approving confirms it. Declining cancels a new order. If the customer was moving an order that was
-  already confirmed, declining keeps it at its earlier pickup (`orders.pickup_before_request`).
-
-Closed dates, today and past days can't be requested, and a regular pickup day keeps its order deadline.
 
 ## Large orders need the baker's OK
 

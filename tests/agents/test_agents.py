@@ -524,17 +524,20 @@ def test_order_without_time_or_payment_is_refused(fresh_db, monkeypatch):
         )
 
 
-def test_pickup_time_must_be_inside_the_window(fresh_db, monkeypatch):
+def test_a_time_outside_the_window_becomes_a_request(fresh_db, monkeypatch):
     ready_customer()
-    fake = use(
+    use(
         monkeypatch,
         [
             [tool("propose_order", items=ORDER, pickup_date="2026-12-16", pickup_time="19:00", payment_method="cash")],
-            [text("Wednesday pickup is 12 to 5 pm. What time works?")],
+            [text("Shall I send it to Jenna?")],
         ],
     )
     router.handle_inbound(NEW, "2 white loaves wed dec 16 at 7pm, cash")
-    assert "outside pickup hours" in errors(fake)[0] and "12 pm to 5 pm" in errors(fake)[0]
+    with db.session_scope() as s:
+        summary = s.scalar(select(Conversation).where(Conversation.phone == NEW)).pending_action["summary"]
+        assert "at 7 pm" in summary and "once you confirm, it goes to Jenna for approval" in summary
+        assert not s.scalars(select(Order)).all()  # nothing is saved or sent before the customer's yes
 
 
 def test_order_records_pickup_time_and_payment_method(fresh_db, monkeypatch):
@@ -767,18 +770,21 @@ def test_customer_requests_a_pickup_place_and_the_baker_approves_it(fresh_db, mo
     router.handle_inbound(NEW, "2 white loaves wed dec 16 at 3pm, cash, can I get them at Roswell Area Park?")
     with db.session_scope() as s:
         summary = s.scalar(select(Conversation).where(Conversation.phone == NEW)).pending_action["summary"]
-        assert "at Ace Pickleball Club" in summary and "Pickup location request: Roswell Area Park" in summary
+        assert "at Roswell Area Park" in summary and "once you confirm, it goes to Jenna for approval" in summary
+        assert "Ace Pickleball Club" not in summary
     use(monkeypatch, [[tool("confirm_pending_action")], [text("ignored")]])
     router.handle_inbound(NEW, "yes")
     with db.session_scope() as s:
-        ref = s.scalars(select(Order)).one().ref
-        assert "You asked to pick up at Roswell Area Park instead" in messages_of(s, NEW)[-1][1]
+        order = s.scalars(select(Order)).one()
+        ref = order.ref
+        assert order.status.value == "PENDING_APPROVAL"
+        assert "different pickup location was sent to Jenna for approval" in messages_of(s, NEW)[-1][1]
 
     fake = use(
         monkeypatch,
         [
-            [tool("list_location_requests")],
-            [tool("propose_location_decision", order_ref=ref, approve=True)],
+            [tool("list_order_approvals")],
+            [tool("propose_order_approval", order_ref=ref, approve=True)],
             [text("Approve?")],
         ],
     )
@@ -787,8 +793,10 @@ def test_customer_requests_a_pickup_place_and_the_baker_approves_it(fresh_db, mo
     use(monkeypatch, [[tool("confirm_pending_action")], [text("Done.")]])
     router.handle_admin("yes")
     with db.session_scope() as s:
-        assert s.scalars(select(Order)).one().location == "Roswell Area Park"
-        assert "approved pickup at Roswell Area Park" in messages_of(s, NEW)[-1][1]
+        order = s.scalars(select(Order)).one()
+        assert order.location == "Roswell Area Park" and order.status.value == "CREATED"
+        last = messages_of(s, NEW)[-1][1]
+        assert f"order {ref} confirmed" in last and "at Roswell Area Park" in last
 
 
 def test_welcome_text_names_the_pickup_location(settings):

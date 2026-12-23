@@ -78,7 +78,7 @@ As a new customer:
    (`welcome_text` and `ask_details_text` in `agents/customer.py`), so they are the same in the simulator
    and over real SMS.
 2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates. Ask for
-   another day, such as a Friday at 2 pm: Juniper offers to ask Jenna, and the order waits for her approval.
+   another day, such as a Friday at 2 pm: Juniper asks for the order details, and the order waits for Jenna's approval.
 3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the baker's
    order email appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.

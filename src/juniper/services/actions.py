@@ -98,7 +98,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
                 "status": "waiting_for_baker_approval",
                 "order_ref": order.ref,
                 "note": "The order is saved but not confirmed: it waits for the baker's approval "
-                "(large order or special pickup). The customer was texted that automatically and will get a text with her answer.",
+                "(large order, or another pickup day, time or place). The customer was texted that automatically and will get a text with her answer.",
             }
         return {
             "status": "done",
@@ -178,6 +178,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             "status": "done",
             "order_ref": order.ref,
             "location_status": order.location_status.value,
+            "order_status": order.status.value,
             "note": "The customer was texted the answer automatically.",
         }
 
