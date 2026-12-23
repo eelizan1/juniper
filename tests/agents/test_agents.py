@@ -273,8 +273,10 @@ def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     assert "HANDOFF" not in reply
     # The only date is the pumpkin spice loaf's last pickup day.
     assert reply.count("December") == 1
-    assert "what date and time would you like to pick it up?" in reply
-    assert reply.endswith("how would you like to pay at pickup: Cash or Venmo (@Still_Jenna)?")
+    assert reply.endswith(
+        "Let me know what you'd like to order, your pickup date and time, and your method of payment "
+        "(cash, Venmo - @Still_Jenna)."
+    )
 
 
 def test_rejected_email_keeps_the_model_explanation(fresh_db, monkeypatch):

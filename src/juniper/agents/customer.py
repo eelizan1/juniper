@@ -184,9 +184,11 @@ def welcome_text(settings, name: str | None, now=None) -> str:
         f"{settings.baker_label} for approval."
     )
     lines.append("")
+    # "Venmo (@handle)" becomes "Venmo - @handle", since the list is already in parentheses.
+    methods = [re.sub(r" \((.+)\)$", r" - \1", settings.payment_label(m)) for m in settings.payment_methods]
     lines.append(
-        "What would you like to order, and what date and time would you like to pick it up? "
-        f"Also, how would you like to pay at pickup: {_or_list([_capitalize(settings.payment_label(m)) for m in settings.payment_methods])}?"
+        "Let me know what you'd like to order, your pickup date and time, and your method of payment "
+        f"({', '.join(methods)})."
     )
     return "\n".join(lines)
 
@@ -204,10 +206,6 @@ def ask_details_text(settings, customer, first_contact: bool) -> str:
     if customer.email and not customer.name:
         return "Thanks! And what is your full name?"
     return "Before we get started, could you tell me your full name and email address?"
-
-
-def _capitalize(text: str) -> str:
-    return text[:1].upper() + text[1:]
 
 
 def _and_list(values) -> str:
