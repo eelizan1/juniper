@@ -54,7 +54,8 @@ class UTCDateTime(TypeDecorator):
 
 
 class OrderStatus(str, enum.Enum):
-    # A customer's order over orders.approval_loaf_threshold loaves, waiting for the baker's OK.
+    # A customer's order over orders.approval_loaf_threshold loaves, or for a pickup outside the regular days
+    # and hours, waiting for the baker's OK.
     PENDING_APPROVAL = "PENDING_APPROVAL"
     CREATED = "CREATED"
     IN_PROGRESS = "IN_PROGRESS"
@@ -147,6 +148,9 @@ class Order(Base):
     # once the baker approves.
     location_request: Mapped[str | None] = mapped_column(Text)
     location_status: Mapped[LocationStatus | None] = mapped_column(_enum(LocationStatus))
+    # The confirmed pickup ({"date", "time"}) of an order whose customer asked to move it to a special day or
+    # time. The order goes back to it if the baker declines. Null otherwise.
+    pickup_before_request: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus), default=OrderStatus.CREATED, index=True)
     payment_status: Mapped[PaymentStatus] = mapped_column(_enum(PaymentStatus), default=PaymentStatus.unpaid)
     payment_method: Mapped[str | None] = mapped_column(String(20))

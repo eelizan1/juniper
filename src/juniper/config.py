@@ -182,7 +182,7 @@ class Secrets:
 
 
 DEFAULT_APP_PASSWORD = "juniper"
-DEFAULT_OFF_TOPIC_REPLY = "Sorry, I can only help with bread orders here. Reply HANDOFF to speak with the baker."
+DEFAULT_OFF_TOPIC_REPLY = "Sorry, I can only help with bread orders here."
 MIN_HOSTED_PASSWORD_LENGTH = 10
 
 TRUE_VALUES = ("true", "1", "yes", "on")

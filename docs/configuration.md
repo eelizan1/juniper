@@ -5,7 +5,7 @@
 | Setting | Default |
 | --- | --- |
 | Menu | Plain Sourdough Loaf $12; Roasted Garlic, Rosemary and Parmesan $20; Garlic Chilli Oil, Scallion and Cheddar $20 (Mild, Medium or Hot); Chocolate Croissant Loaf $20; Jalapeño Cheddar Loaf $15; Pumpkin Spice Loaf $20 (limited time: `available_until` is its last possible pickup day, January 1, 2027) |
-| Pickup schedule | Wednesday 12 pm to 5 pm. Other days or times are a special request: the customer replies HANDOFF, and Jenna can enter an order for any day |
+| Pickup schedule | Wednesday 12 pm to 5 pm. Other days or times are a special request that waits for Jenna's approval |
 | Order cutoff | 43 hours before the pickup window starts, which is Monday 5 pm for Wednesday pickup; no same-day orders |
 | Large order approval | Customer orders over 10 loaves wait for the baker's OK (`orders.approval_loaf_threshold`; null turns it off) |
 | Weekly loaf limit | Off. When set, caps total loaves across all orders in a Monday to Sunday week |
@@ -13,12 +13,12 @@
 | Payment | Cash or Venmo (@Still_Jenna), paid at pickup |
 | Time zone | America/New_York |
 | Baker name | Jenna (`business.baker_name`). Signs her texts to customers ("- Jenna") |
-| Off-topic reply | Declines politely and offers "Reply HANDOFF to speak with Jenna" (`business.off_topic_reply`) |
+| Off-topic reply | Declines politely (`business.off_topic_reply`) |
 | Message templates | Confirmation and cancellation texts and emails |
 
 ## Reaching the baker
 
-Customer side: when someone needs the baker, or sends something off topic, Juniper offers "Reply
+Customer side: only when someone asks to speak with Jenna, the baker or a person, Juniper offers "Reply
 HANDOFF to speak with Jenna". Replying HANDOFF asks her to join; until she does, Juniper keeps helping.
 Then the customer gets "You're now connected to Jenna", or "Jenna isn't available right now" if she
 declines. When she leaves, they get "Jenna has left the chat. You're back with Juniper."
@@ -47,6 +47,18 @@ Orders the baker enters or changes herself can name any place, with no approval 
 stores where it is picked up in `orders.location` (the usual location unless she set or approved
 another), plus the customer's request in `location_request` and her answer in `location_status`.
 Orders from before the column existed are filled in with the usual location on startup.
+
+## Other pickup days and times need the baker's OK
+
+A customer can ask for a pickup outside the regular days and hours, with a date and a time:
+
+- the order is saved as `PENDING_APPROVAL`, and the customer is texted that it is not confirmed yet;
+- the baker's order text and email say it is a special request. She approves or declines by texting the
+  assistant or with the buttons on the Orders tab, the same way as a large order;
+- approving confirms it. Declining cancels a new order. If the customer was moving an order that was
+  already confirmed, declining keeps it at its earlier pickup (`orders.pickup_before_request`).
+
+Closed dates, today and past days can't be requested, and a regular pickup day keeps its order deadline.
 
 ## Large orders need the baker's OK
 

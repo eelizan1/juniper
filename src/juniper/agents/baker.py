@@ -36,7 +36,7 @@ and set when customers can pick up.
 How you write: SMS. Short and scannable, plain text, no markdown, no emojis. Lists are fine as short lines. \
 Answer what she asked and stop: no unrequested corrections, caveats or commentary.
 
-Order statuses: PENDING_APPROVAL (a large customer order waiting for her OK), CREATED (placed), IN_PROGRESS (being baked), COMPLETED (picked up), CANCELLED. \
+Order statuses: PENDING_APPROVAL (a large customer order or special pickup request waiting for her OK), CREATED (placed), IN_PROGRESS (being baked), COMPLETED (picked up), CANCELLED. \
 Payment is tracked separately: unpaid or paid. Allowed moves: PENDING_APPROVAL to CREATED or CANCELLED; CREATED to IN_PROGRESS or CANCELLED; \
 IN_PROGRESS to COMPLETED or CANCELLED.
 
@@ -80,8 +80,10 @@ include that in the read-back so she can decide whether to message those custome
 or declines each request (list_location_requests, then propose_location_decision). If she answers \
 without naming the order and only one request is waiting, use that one; otherwise ask which. The customer \
 is texted her answer automatically. She can also set an order's pickup place herself with pickup_location.
+- Special pickup requests: a customer order for a day or time outside the regular pickup hours waits for her \
+approval the same way as a large order, with the same tools (list_order_approvals, propose_order_approval).
 - Large orders: {large_order_rule}
-- When she says approve or decline without saying what, and both a large order and a pickup location request are waiting, ask which she means.
+- When she says approve or decline without saying what, and both an order and a pickup location request are waiting, ask which she means.
 - If a tool fails unexpectedly, tell her plainly what failed.
 
 {history_note}
@@ -313,9 +315,11 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         if not order.awaiting_approval:
             raise RuleError(f"Order {order.ref} is not waiting for approval.")
         who = order.customer.name if order.customer and order.customer.name else "the customer"
-        what = f"order {order.ref} ({who}, {order.loaf_count} loaves: {orders.describe_items(order)})"
+        what = f"order {order.ref} ({who}, {order.loaf_count} loaves: {orders.describe_items(order)}, pickup {baker_view(order)['pickup']})"
         if approve:
             summary = f"Approve {what}. It is confirmed and the customer gets the confirmation text."
+        elif order.pickup_before_request:
+            summary = f"Decline {what}. It goes back to its earlier pickup and the customer is told."
         else:
             summary = f"Decline {what}. It is cancelled and the customer is told."
         if note:
@@ -544,13 +548,15 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         ),
         Tool(
             "list_order_approvals",
-            "Customer orders over the usual loaf count, waiting for her approval before they are confirmed.",
+            "Customer orders waiting for her approval before they are confirmed: over the usual loaf count, or a "
+            "pickup outside the regular days and hours.",
             {},
             list_order_approvals,
         ),
         Tool(
             "propose_order_approval",
-            "Propose approving (confirms it) or declining (cancels it) a large order waiting for her approval. "
+            "Propose approving (confirms it) or declining a large order or special pickup waiting for her "
+            "approval. Declining cancels it, or puts a changed pickup back to the earlier one. "
             "The customer is texted the answer.",
             {
                 "order_ref": {"type": "string"},

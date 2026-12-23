@@ -83,6 +83,24 @@ def check_pickup_date(settings: Settings, day: date, now: datetime) -> PickupChe
     return PickupCheck(True, "ok", window, cutoff)
 
 
+def is_special_pickup(settings: Settings, day: date, at: time | None) -> bool:
+    """A pickup outside the regular days and hours. A customer's order for one waits for the baker's approval."""
+    window = window_for_date(settings, day)
+    return window is None or (at is not None and not window.start <= at <= window.end)
+
+
+def check_special_pickup(settings: Settings, day: date, at: time | None, now: datetime) -> PickupCheck:
+    """Whether a customer may ask the baker for this day and time. Closed dates and past days are refused, and
+    a regular pickup day keeps its order deadline whatever the time."""
+    if at is None:
+        return PickupCheck(False, "Ask the customer what time they would like to pick up first.")
+    if window_for_date(settings, day) is not None or day in settings.closed_dates:
+        return check_pickup_date(settings, day, now)
+    if day <= local_today(settings, now):
+        return PickupCheck(False, f"{format_date(day)} is too soon. Special pickup requests start tomorrow.")
+    return PickupCheck(True, "ok")
+
+
 def parse_time(value: str | None) -> time | None:
     """'15:00' (24-hour HH:MM) to a time. None or blank gives None."""
     if value is None or not str(value).strip():
@@ -310,7 +328,13 @@ def check_customer_can_modify(settings: Settings, status: OrderStatus, pickup_da
         raise RuleError(
             f"This order is {status.value.replace('_', ' ').lower()}, so changes have to go through the baker."
         )
-    if window_for_date(settings, pickup_date) is not None and now >= order_cutoff(settings, pickup_date):
+    if status == OrderStatus.CREATED and window_for_date(settings, pickup_date) is None:
+        # A special day the baker approved has no window, so the notice counts back from the start of the day.
+        start = datetime.combine(pickup_date, time.min, tzinfo=settings.timezone)
+        late = pickup_date not in settings.closed_dates and now >= start - timedelta(hours=settings.order_cutoff_hours)
+    else:
+        late = window_for_date(settings, pickup_date) is not None and now >= order_cutoff(settings, pickup_date)
+    if late:
         raise RuleError("The change deadline for this order has passed, so changes have to go through the baker.")
 
 

@@ -77,17 +77,17 @@ As a new customer:
    method; orders the baker enters through the Admin assistant need a payment method too. These onboarding texts are written by code
    (`welcome_text` and `ask_details_text` in `agents/customer.py`), so they are the same in the simulator
    and over real SMS.
-2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates.
+2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates. Ask for
+   another day, such as a Friday at 2 pm: Juniper offers to ask Jenna, and the order waits for her approval.
 3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the baker's
    order email appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
-6. Ask for something out of scope, such as a wedding cake. Juniper offers "Reply HANDOFF to speak
-   with Jenna". Reply HANDOFF, then pick "Baker" and answer yes to "Accept handoff?". Both sides are
+6. Ask to speak with Jenna. Juniper offers "Reply HANDOFF to speak with Jenna". Reply HANDOFF, then pick "Baker" and answer yes to "Accept handoff?". Both sides are
    connected; the baker's texts reach the customer signed "- Jenna". Text "end" to give the chat
    back to Juniper.
 7. Ask something unrelated to bread, such as "write me a poem". Juniper sends the fixed
-   `business.off_topic_reply` from config.yaml, which also offers HANDOFF.
+   `business.off_topic_reply` from config.yaml.
 
 As the baker, open the Admin assistant tab (or pick "Baker" in the Text simulator to text Juniper as
 her phone). The Admin assistant is the same baker agent in its own chat, kept apart from her texts and

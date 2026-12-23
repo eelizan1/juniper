@@ -12,11 +12,10 @@ business:
     Before we get started, could you tell me your full name?
   # The baker's first name. It signs her replies to customers ("- Jenna") and is how Juniper refers to her.
   baker_name: Jenna
-  # Sent instead of an AI answer when a customer's text is not about bread or orders. Replying
-  # HANDOFF asks the baker to join the chat.
+  # Sent instead of an AI answer when a customer's text is not about bread or orders.
   off_topic_reply: >-
     Sorry, I can only help with bread orders here: our menu, pickup times, and placing,
-    changing or cancelling an order. Reply HANDOFF to speak with Jenna.
+    changing or cancelling an order.
   # Where customers pick up. Customers may ask for another place; the order keeps this location
   # until the baker approves their request.
   pickup_location:
@@ -91,8 +90,8 @@ pickup_windows:
     end: "22:00"
     label: 5 pm to 10 pm
 
-# Weekday -> window key. Days not listed have no pickup; customers who need another day are offered a
-# chat with the baker, who can enter an order for any day.
+# Weekday -> window key. Days not listed have no pickup; customers can request another day
+# or time, and the order waits until the baker approves it by text.
 pickup_schedule:
   wednesday: afternoon
 
@@ -138,11 +137,16 @@ messages:
   location_declined_text: >-
     {business_name}: sorry, the baker can't do pickup at {requested_location} for order {ref}.
     Pickup stays at {location}, {pickup}. {note_line}
-  # Sent when a customer's order is over orders.approval_loaf_threshold loaves and waits for the baker.
+  # Sent when a customer's order waits for the baker: over orders.approval_loaf_threshold loaves, or a pickup
+  # outside the regular days and hours. {approval_reason} says which.
   order_awaiting_approval_text: >-
     {business_name}: we got order {ref}. {items}. Total {total}. Pickup {pickup} at {location}.
-    Orders over {approval_threshold} loaves need {baker}'s approval, so it is not confirmed yet.
+    {approval_reason}, so it is not confirmed yet.
     We will text you as soon as she answers.
+  # Sent when the baker declines a new pickup day or time for an order that was already confirmed.
+  pickup_declined_text: >-
+    {business_name}: sorry, {baker} can't do pickup on {requested_pickup} for order {ref}.
+    Your order is still confirmed for {pickup}. {note_line}
   # Sent when the baker declines such an order. Approval sends the usual confirmation text.
   order_declined_text: >-
     {business_name}: sorry, {baker} can't take order {ref} ({items}) for {pickup}, so it has been cancelled.

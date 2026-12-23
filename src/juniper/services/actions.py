@@ -91,13 +91,14 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             source=OrderSource.text,
             pickup_time=rules.parse_time(p.get("pickup_time")),
             location_request=p.get("location_request"),
+            special_pickup=bool(p.get("special_pickup")),
         )
         if order.awaiting_approval:
             return {
                 "status": "waiting_for_baker_approval",
                 "order_ref": order.ref,
-                "note": "The order is saved but not confirmed: it is over the usual loaf count and waits for the "
-                "baker's approval. The customer was texted that automatically and will get a text with her answer.",
+                "note": "The order is saved but not confirmed: it waits for the baker's approval "
+                "(large order or special pickup). The customer was texted that automatically and will get a text with her answer.",
             }
         return {
             "status": "done",
@@ -151,6 +152,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             payment_method=p.get("payment_method"),
             pickup_time=rules.parse_time(p.get("pickup_time")),
             location_request=p.get("location_request"),
+            special_pickup=bool(p.get("special_pickup")),
         )
         result = {"status": "done", "order_ref": order.ref, "new_total": str(order.total)}
         if order.awaiting_approval:

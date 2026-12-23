@@ -264,7 +264,8 @@ def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     # General hours and the notice period, not a list of specific dates.
     assert "\n- Wednesday, 12 pm to 5 pm\n" in reply
     assert "Please order before Monday at 5 pm for Wednesday pickup, no same-day orders." in reply
-    assert "Need a different day or time? Reply HANDOFF to speak with Jenna." in reply
+    assert "Need a different day or time? Just ask, and Jenna will approve or decline it by text." in reply
+    assert "HANDOFF" not in reply
     # The only date is the pumpkin spice loaf's last pickup day.
     assert reply.count("December") == 1
     assert "what date and time would you like to pick it up?" in reply
@@ -307,7 +308,7 @@ def test_off_topic_text_gets_the_fixed_reply(fresh_db, monkeypatch, settings):
     use(monkeypatch, [[tool("reply_off_topic")], [text("Here is a poem about the sea...")]])
     reply = router.handle_inbound(NEW, "write me a poem about the sea")
     assert reply == settings.off_topic_reply
-    assert "Reply HANDOFF to speak with Jenna" in reply
+    assert "HANDOFF" not in reply
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
         assert conv.handoff is False
@@ -367,7 +368,14 @@ def test_needing_jenna_gets_the_handoff_offer_not_a_handoff(fresh_db, monkeypatc
     assert _conv(NEW).handoff is False and _conv(NEW).requested is False
 
 
-def _request(monkeypatch, phone=NEW, name="Ana Lee", question="Can you do a custom cake?"):
+def test_handoff_is_not_offered_unless_the_customer_asks_for_jenna(fresh_db, monkeypatch):
+    _named_customer()
+    fake = use(monkeypatch, [[tool("offer_handoff", reason="Custom cake")], [text("Sorry, we only bake bread.")]])
+    assert router.handle_inbound(NEW, "Can you do a wedding cake?") == "Sorry, we only bake bread."
+    assert fake.tool_results[0]["is_error"]
+
+
+def _request(monkeypatch, phone=NEW, name="Ana Lee", question="Can Jenna do a custom cake?"):
     _named_customer(phone, name)
     use(monkeypatch, [[tool("offer_handoff", reason="Custom cake")], [text("Jenna can help.")]])
     router.handle_inbound(phone, question)
@@ -380,7 +388,7 @@ def test_handoff_keyword_asks_jenna_and_juniper_keeps_helping(fresh_db, monkeypa
     assert _conv(NEW).requested is True and _conv(NEW).handoff is False
     alert = _last(_baker())
     assert alert.startswith(f"Ana Lee ({NEW}) requested to speak with you.")
-    assert '"Can you do a custom cake?"' in alert and "Accept handoff? Reply yes or no." in alert
+    assert '"Can Jenna do a custom cake?"' in alert and "Accept handoff? Reply yes or no." in alert
 
     # Until she accepts, Juniper still answers.
     use(monkeypatch, [[text("Sure, what would you like?")]])
