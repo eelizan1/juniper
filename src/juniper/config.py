@@ -36,6 +36,11 @@ class MenuItem:
     active: bool = True
     description: str = ""
     variants: tuple[str, ...] = ()
+    # Last pickup day for a limited-time item. None means no end date.
+    available_until: date | None = None
+
+    def available_on(self, day: date) -> bool:
+        return self.available_until is None or day <= self.available_until
 
 
 @dataclass(frozen=True)
@@ -107,8 +112,9 @@ class Settings:
             return f"Pay at pickup by {self.payment_label(method)}."
         return self.payment_instructions
 
-    def active_menu(self) -> list[MenuItem]:
-        return [m for m in self.menu.values() if m.active]
+    def active_menu(self, day: date) -> list[MenuItem]:
+        """Items on the menu for a pickup on this day. Limited-time items drop off after their last day."""
+        return [m for m in self.menu.values() if m.active and m.available_on(day)]
 
 
 @dataclass(frozen=True)
@@ -176,7 +182,7 @@ class Secrets:
 
 
 DEFAULT_APP_PASSWORD = "juniper"
-DEFAULT_OFF_TOPIC_REPLY = "Sorry, I can only help with bread orders here. Reply HANDOFF to speak with the baker."
+DEFAULT_OFF_TOPIC_REPLY = "Sorry, I can only help with bread orders here."
 MIN_HOSTED_PASSWORD_LENGTH = 10
 
 TRUE_VALUES = ("true", "1", "yes", "on")
@@ -201,6 +207,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
             active=bool(m.get("active", True)),
             description=m.get("description", ""),
             variants=tuple(m.get("variants") or ()),
+            available_until=_optional_date(m.get("available_until")),
         )
         for m in raw["menu"]
     }
@@ -254,6 +261,13 @@ def _optional_int(value) -> int | None:
     if value is None or str(value).strip() == "":
         return None
     return int(value)
+
+
+def _optional_date(value) -> date | None:
+    """A YYYY-MM-DD date from config.yaml, or None when it is blank or null."""
+    if value is None or str(value).strip() == "":
+        return None
+    return value if isinstance(value, date) else date.fromisoformat(str(value).strip())
 
 
 def _display_phone(value) -> str:

@@ -1,6 +1,6 @@
 """Connecting a customer with the baker, and giving the chat back to Juniper.
 
-1. Offer: when a customer needs a person (or sends something off topic), Juniper offers
+1. Offer: only when a customer asks to speak with the baker or a person, Juniper offers
    "Reply HANDOFF to speak with Jenna". Juniper never starts a handoff on its own.
 2. Request: the customer replies HANDOFF. Code, not the model, catches the keyword. The baker gets
    "{customer} requested to speak with you. Accept handoff?" and the customer is told she was asked.
@@ -41,6 +41,11 @@ RECENT_TEXTS = 3
 
 KEYWORD = re.compile(r"^\s*hand\s*-?\s*off\s*[.!]*\s*$", re.IGNORECASE)
 
+PERSON = re.compile(
+    r"\b(baker|owner|manager|person|people|human|someone|somebody|representative|rep|speak|talk|call|hand\s*-?\s*off)\b",
+    re.IGNORECASE,
+)
+
 
 def _baker() -> str:
     return get_settings().baker_label
@@ -52,12 +57,19 @@ def _baker_cap() -> str:
 
 
 def offer_text() -> str:
-    """The line Juniper adds when a customer needs a person."""
+    """The line Juniper adds when a customer asks to speak with the baker."""
     return f"Reply HANDOFF to speak with {_baker()}."
 
 
 def back_text() -> str:
     return f"{_baker_cap()} has left the chat. You're back with Juniper, so text me anytime about orders."
+
+
+def asked_for_person(words: list[str]) -> bool:
+    """The customer's recent texts mention the baker or wanting a person. Juniper offers a handoff only then."""
+    name = get_settings().baker_name
+    text = " ".join(words)
+    return bool(PERSON.search(text) or (name and re.search(rf"\b{re.escape(name)}\b", text, re.IGNORECASE)))
 
 
 def is_request(body: str | None) -> bool:

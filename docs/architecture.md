@@ -23,15 +23,16 @@ agent and every other number is a customer.
 ## Design principles
 
 - **The AI drafts, code decides.** Agents can only call tools. Prices and totals come from
-  `config.yaml` through `rules.price_items`. Pickup windows, the 48 hour cutoff and the no
+  `config.yaml` through `rules.price_items`. Pickup windows, the order cutoff and the no
   same-day rule come from `rules.check_pickup_date`. Status changes go through
   `rules.check_transition`.
 - **Nothing changes without a yes.** Every change an agent makes (new order, edit, cancellation,
   status, payment, manual order, message to a customer) is first proposed and stored. Code only
   carries it out after the person has sent another message, and checks the rules again at that
-  point, so a cutoff that passed in the meantime still blocks it.
+  point, so a cutoff that passed in the meantime still blocks it. The one exception is the baker's
+  approve or decline of a waiting order, which is already an answer and applies at once.
 - **Customers only see their own orders.** Orders are looked up by the sender's phone number.
-- **A person is one reply away.** When a customer needs the baker (or sends something off topic),
+- **A person is one reply away.** Only when a customer asks to speak with the baker or a person,
   Juniper offers "Reply HANDOFF to speak with Jenna". Juniper never starts a handoff itself. On
   HANDOFF the baker is asked "Accept handoff?". When she says yes, both sides are told they are
   connected; Juniper then stays quiet with that customer, forwards their texts to her, and sends her
@@ -49,8 +50,9 @@ PENDING_APPROVAL ──> CREATED ──> IN_PROGRESS ──> COMPLETED
        └────────────────┴──────────────┴──> CANCELLED
 ```
 
-PENDING_APPROVAL is only for a customer order over `orders.approval_loaf_threshold` loaves: the baker
-approves it (CREATED) or declines it (CANCELLED). Every other order starts at CREATED.
+PENDING_APPROVAL is only for a customer order over `orders.approval_loaf_threshold` loaves or for
+another pickup date, time or place: the baker approves it (CREATED) or declines it (CANCELLED,
+or back to its earlier confirmed pickup if the customer was moving an existing order). Every other order starts at CREATED.
 
 Payment status (unpaid or paid) is tracked separately and set by the baker at pickup. Customers can
 change or cancel on their own only while an order is PENDING_APPROVAL or CREATED and before the cutoff.

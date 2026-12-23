@@ -53,7 +53,7 @@ def test_create_order_prices_notifies_and_audits(session, customer):
         notes="Slice one please",
         payment_method="venmo",
     )
-    assert order.total == Decimal("30.00")
+    assert order.total == Decimal("40.00")
     assert order.pickup_window == "afternoon"
     assert order.status == OrderStatus.CREATED
     assert order.payment_status == PaymentStatus.unpaid
@@ -68,6 +68,7 @@ def test_create_order_prices_notifies_and_audits(session, customer):
     assert "order_created" in actions_logged
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_customer_order_rejected_after_cutoff(session, customer):
     with pytest.raises(RuleError, match="closed"):
         orders.create_order(
@@ -89,7 +90,7 @@ def test_manual_order_may_skip_schedule(session):
         enforce_schedule=False,
     )
     assert order.pickup_window is None
-    assert order.total == Decimal("30.00")
+    assert order.total == Decimal("36.00")
 
 
 def test_full_lifecycle(session, customer):
@@ -108,6 +109,7 @@ def test_full_lifecycle(session, customer):
         orders.set_status(session, order, OrderStatus.CANCELLED, actor="baker")
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_change_order_reprices(session, customer):
     order = orders.create_order(
         session, customer, [{"item_key": "white_sandwich", "quantity": 1}], WED, actor="customer agent"
@@ -120,7 +122,7 @@ def test_change_order_reprices(session, customer):
         items=[{"item_key": "chilli_oil_cheddar", "quantity": 2, "variant": "Mild"}],
         pickup_date=date(2026, 12, 18),
     )
-    assert order.total == Decimal("30.00")
+    assert order.total == Decimal("40.00")
     assert order.pickup_window == "evening"
 
 
@@ -137,7 +139,7 @@ def test_bake_summary(session, customer):
     )
     summary = orders.bake_summary(session, MON, date(2026, 12, 20))
     assert summary[0]["total"] == 3
-    assert summary[0]["loaves"]["Chilli Oil, Green Onion and Cheddar (Hot)"] == 2
+    assert summary[0]["loaves"]["Garlic Chilli Oil, Scallion and Cheddar (Hot)"] == 2
 
 
 def _baker_texts(session):
@@ -154,7 +156,7 @@ def test_baker_gets_text_for_customer_order(session, customer):
     texts = _baker_texts(session)
     assert len(texts) == 1
     assert texts[0].startswith(f"New order {order.ref} from Ana Baker (+15551234567)")
-    assert "Total $20.00" in texts[0]
+    assert "Total $24.00" in texts[0]
 
 
 def test_baker_gets_text_for_manual_order(session):
@@ -201,8 +203,8 @@ def test_baker_gets_order_email_with_details(session, customer):
     assert "Customer: Ana Baker" in email.body
     assert "Phone: +15551234567" in email.body
     assert "Email: ana@example.com" in email.body
-    assert "2 x Chilli Oil, Green Onion and Cheddar (Hot)  $30.00" in email.body
-    assert "Total: $30.00" in email.body
+    assert "2 x Garlic Chilli Oil, Scallion and Cheddar (Hot)  $40.00" in email.body
+    assert "Total: $40.00" in email.body
     assert "Notes: Slice one please" in email.body
 
 
@@ -261,6 +263,7 @@ def test_failed_email_keeps_the_order(session, customer):
     assert "email_failed" in [a.action for a in session.scalars(select(AuditLog)).all()]
 
 
+@pytest.mark.usefixtures("five_day_week")
 def test_orders_can_be_listed_by_the_local_day_they_were_created(session, customer):
     def place(*when):
         clock.set_now(local(*when))
@@ -280,3 +283,16 @@ def test_orders_can_be_listed_by_the_local_day_they_were_created(session, custom
     assert created(MON, None) == [early, last]
     assert created(None, MON) == [late, early]
     assert created(WED, None) == []
+
+
+# ---------------------------------------------------------------- limited-time items
+
+
+def test_limited_time_item_ends_after_its_last_pickup_day(session, customer):
+    pumpkin = [{"item_key": "pumpkin_spice", "quantity": 1}]
+    order = orders.create_order(session, customer, pumpkin, date(2026, 12, 30), actor="customer agent")
+    assert order.total == Decimal("20.00")
+    with pytest.raises(RuleError, match="last pickup day for it is Wednesday, December 30"):
+        orders.create_order(session, customer, pumpkin, date(2027, 1, 6), actor="customer agent")
+    with pytest.raises(RuleError, match="last pickup day"):
+        orders.change_order(session, order, actor="customer agent", by_customer=True, pickup_date=date(2027, 1, 6))

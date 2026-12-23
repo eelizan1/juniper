@@ -189,6 +189,7 @@ class Quote:
     window_label: str | None
     cutoff: datetime | None
     pickup_time: time | None = None
+    special: bool = False  # outside the regular pickup days and hours
 
     def as_dict(self, settings: Settings) -> dict:
         return {
@@ -205,6 +206,7 @@ class Quote:
             "total": formatting.format_money(self.priced.total),
             "pickup": pickup_text(settings, self.pickup_date, self.window_label, self.pickup_time),
             "change_deadline": formatting.format_datetime(self.cutoff, settings) if self.cutoff else None,
+            "needs_baker_approval_for_pickup": self.special,
         }
 
 
@@ -218,26 +220,39 @@ def quote_order(
     settings: Settings | None = None,
     now: datetime | None = None,
     pickup_time: time | None = None,
+    allow_special: bool = False,
 ) -> Quote:
-    """Validate and price an order without saving anything."""
+    """Validate and price an order without saving anything. allow_special accepts a pickup outside the regular
+    days and hours, as a request to the baker."""
     settings = settings or get_settings()
     now = now or clock.now()
     priced = rules.price_items(settings, items)
     window = rules.window_for_date(settings, pickup_date)
     cutoff = None
+    special = rules.is_special_pickup(settings, pickup_date, pickup_time)
     if enforce_schedule:
-        check = rules.check_pickup_date(settings, pickup_date, now)
+        if special and allow_special:
+            check = rules.check_special_pickup(settings, pickup_date, pickup_time, now)
+        else:
+            check = rules.check_pickup_date(settings, pickup_date, now)
         if not check.ok:
             options = ", ".join(formatting.format_date(d) for d in rules.next_pickup_dates(settings, now, 4))
             raise RuleError(f"{check.reason} Next open pickup dates: {options}.")
+        rules.check_items_available(settings, priced.lines, pickup_date)
         cutoff = check.cutoff
-        if pickup_time is not None:
+        if pickup_time is not None and not allow_special:
             rules.check_pickup_time(settings, pickup_date, pickup_time)
     elif window is not None:
         cutoff = rules.order_cutoff(settings, pickup_date)
     rules.check_weekly_limit(settings, loaves_booked_in_week(session, pickup_date, exclude_order_id), priced.loaf_count)
     return Quote(
-        priced, pickup_date, window.key if window else None, window.label if window else None, cutoff, pickup_time
+        priced,
+        pickup_date,
+        window.key if window else None,
+        window.label if window else None,
+        cutoff,
+        pickup_time,
+        special,
     )
 
 
@@ -304,22 +319,35 @@ def create_order(
     enforce_schedule: bool = True,
     pickup_time: time | None = None,
     location_request: str | None = None,
+    special_pickup: bool = False,
 ) -> Order:
+    """special_pickup: the customer asked for a day or time outside the regular ones, so the order waits for
+    the baker's approval."""
     settings = get_settings()
     location_request = rules.check_location_request(location_request) if location_request else None
     if source == OrderSource.text and not customer.has_details:
         raise RuleError(f"We need the customer's {details_wanted(get_settings())} before the first order.")
     if notes and not settings.allow_customizations:
         notes = None
-    quote = quote_order(session, items, pickup_date, enforce_schedule=enforce_schedule, pickup_time=pickup_time)
-    # A customer's unusually large order waits for the baker; orders she enters herself never do.
-    big = source == OrderSource.text and rules.needs_approval(settings, quote.priced.loaf_count)
+    quote = quote_order(
+        session,
+        items,
+        pickup_date,
+        enforce_schedule=enforce_schedule,
+        pickup_time=pickup_time,
+        allow_special=special_pickup,
+    )
+    # A customer's unusually large order, or one for another day, time or place, waits for the baker; orders she
+    # enters herself never do.
+    waits = source == OrderSource.text and (
+        quote.special or bool(location_request) or rules.needs_approval(settings, quote.priced.loaf_count)
+    )
     order = Order(
         customer=customer,
         notes=(notes or "").strip() or None,
         payment_method=rules.check_payment_method(settings, payment_method),
         source=source,
-        status=OrderStatus.PENDING_APPROVAL if big else OrderStatus.CREATED,
+        status=OrderStatus.PENDING_APPROVAL if waits else OrderStatus.CREATED,
         payment_status=PaymentStatus.unpaid,
     )
     _apply_quote(order, quote)
@@ -351,8 +379,10 @@ def change_order(
     payment_method: str | None = None,
     pickup_time: time | None = None,
     location_request: str | None = None,
+    special_pickup: bool = False,
 ) -> Order:
-    """location_request: None keeps the pickup place, "" goes back to the usual location, anything else
+    """special_pickup: the customer asked for a day or time outside the regular ones (the baker approves it).
+    location_request: None keeps the pickup place, "" goes back to the usual location, anything else
     asks for that place (a customer's request waits for the baker; the baker's own change applies at once)."""
     settings = get_settings()
     now = clock.now()
@@ -362,6 +392,8 @@ def change_order(
         raise RuleError(f"Order {order.ref} is {order.status.value} and can no longer be changed.")
     before = snapshot(order)
     old_loaves = order.loaf_count
+    old_pickup = (order.pickup_date, order.pickup_time)
+    old_request = order.location_request if order.location_pending else None
     new_items = (
         items
         if items is not None
@@ -377,17 +409,21 @@ def change_order(
         enforce_schedule=by_customer,
         exclude_order_id=order.id,
         pickup_time=new_time,
+        # A special pickup the order already has needs no new request.
+        allow_special=special_pickup or (new_date, new_time) == old_pickup,
     )
     _apply_quote(order, quote)
-    action = "changed"
-    if by_customer:
-        action = _recheck_approval(settings, order, old_loaves)
     if notes is not None:
         order.notes = notes.strip() or None
     if payment_method is not None:
         order.payment_method = rules.check_payment_method(settings, payment_method)
     if location_request is not None:
         _set_location_request(settings, order, location_request, by_customer=by_customer)
+    action = "changed"
+    if by_customer:
+        action = _recheck_approval(settings, order, old_loaves, old_pickup, old_request, quote.special)
+    else:
+        order.pickup_before_request = None  # the baker's own change settles the pickup
     order.updated_at = now
     session.flush()
     audit(session, actor, "order_changed", order, before=before, after=snapshot(order))
@@ -395,34 +431,105 @@ def change_order(
     return order
 
 
-def _recheck_approval(settings: Settings, order: Order, old_loaves: int) -> str:
-    """After a customer's change: more loaves than the baker already OK'd, over the threshold, waits for her
-    again; an order still waiting that drops to the threshold or below no longer needs her. Returns the
-    notification action: "confirmed" when that drop confirms it, otherwise "changed"."""
+def _recheck_approval(
+    settings: Settings,
+    order: Order,
+    old_loaves: int,
+    old_pickup: tuple[date, time | None],
+    old_request: str | None,
+    special: bool,
+) -> str:
+    """After a customer's change: more loaves than the baker already OK'd, over the threshold, or a new special
+    day, time or place waits for her again; an order still waiting that has none of these no longer needs her.
+    Returns the notification action: "confirmed" when that confirms it, otherwise "changed"."""
     loaves = order.loaf_count
     big = rules.needs_approval(settings, loaves)
-    if order.status == OrderStatus.PENDING_APPROVAL and not big:
-        order.status = OrderStatus.CREATED
-        return "confirmed"
-    if order.status == OrderStatus.CREATED and big and loaves > old_loaves:
+    grew = big and loaves > old_loaves
+    moved = special and (order.pickup_date, order.pickup_time) != old_pickup
+    new_place = order.location_pending and order.location_request != old_request
+    if not special and not order.location_pending:
+        order.pickup_before_request = None
+        if order.status == OrderStatus.PENDING_APPROVAL and not big:
+            order.status = OrderStatus.CREATED
+            return "confirmed"
+    if grew:
+        order.pickup_before_request = None  # she would be declining the bigger order too, so it can't go back
+    if order.status == OrderStatus.CREATED and (grew or moved or new_place):
         order.status = OrderStatus.PENDING_APPROVAL
+        if not grew:
+            day, at = old_pickup
+            order.pickup_before_request = {"date": day.isoformat(), "time": at.strftime("%H:%M") if at else None}
     return "changed"
 
 
 def pending_approvals(session: Session) -> list[Order]:
-    """Customer orders over orders.approval_loaf_threshold loaves, waiting for the baker's approval."""
+    """Large customer orders and requests for another pickup day, time or place, waiting for the baker's approval."""
     return list_orders(session, statuses=[OrderStatus.PENDING_APPROVAL])
+
+
+def approval_reasons(settings: Settings, order: Order) -> list[str]:
+    """Why an order needs the baker's approval, for example ["11 loaves", "special pickup time"]."""
+    reasons = []
+    if rules.needs_approval(settings, order.loaf_count):
+        reasons.append(f"{order.loaf_count} loaves")
+    if rules.is_special_pickup(settings, order.pickup_date, order.pickup_time):
+        regular_day = rules.window_for_date(settings, order.pickup_date) is not None
+        reasons.append("special pickup time" if regular_day else "special pickup day")
+    if order.location_pending:
+        reasons.append(f"pickup at {order.location_request}")
+    return reasons
+
+
+def _approval_reason_line(settings: Settings, order: Order) -> str:
+    """The customer's version, for example "Your request for a different pickup date and location was sent to
+    Jenna for approval"."""
+    asked = []
+    if rules.is_special_pickup(settings, order.pickup_date, order.pickup_time):
+        asked.append("time" if rules.window_for_date(settings, order.pickup_date) else "date")
+    if order.location_pending:
+        asked.append("location")
+    big = rules.needs_approval(settings, order.loaf_count)
+    if asked and not big:
+        return (
+            f"Your request for a different pickup {' and '.join(asked)} was sent to {settings.baker_label} for approval"
+        )
+    kinds = [f"orders over {settings.approval_loaf_threshold} loaves"] if big else []
+    kinds += [f"a different pickup {' and '.join(asked)}"] if asked else []
+    line = " and ".join(kinds) or "orders like this"
+    return f"{line[:1].upper()}{line[1:]} need {settings.baker_label}'s approval"
+
+
+def _restore_pickup(settings: Settings, order: Order) -> str:
+    """Put a declined pickup change back to the confirmed day and time. Returns the pickup she declined."""
+    window = settings.windows.get(order.pickup_window) if order.pickup_window else None
+    declined = pickup_text(settings, order.pickup_date, window.label if window else None, order.pickup_time)
+    if order.location_pending:
+        declined += f" at {order.location_request}"
+    before = order.pickup_before_request
+    order.pickup_date = date.fromisoformat(before["date"])
+    order.pickup_time = rules.parse_time(before["time"])
+    window = rules.window_for_date(settings, order.pickup_date)
+    order.pickup_window = window.key if window else None
+    return declined
 
 
 def decide_order_approval(
     session: Session, order: Order, *, approve: bool, actor: str, note: str | None = None
 ) -> Order:
-    """The baker approves a large order (it is confirmed and the customer gets the usual confirmation text)
-    or declines it (it is cancelled and the customer is told)."""
+    """The baker approves a waiting order, with any day, time and place asked for (it is confirmed and the
+    customer gets the usual confirmation text), or declines it (it is cancelled and the customer is told).
+    Declining a new pickup for an order that was already confirmed keeps it at its old pickup instead."""
     if not order.awaiting_approval:
         raise RuleError(f"Order {order.ref} is not waiting for approval.")
+    settings = get_settings()
     before = order.status
-    order.status = OrderStatus.CREATED if approve else OrderStatus.CANCELLED
+    declined_pickup = None if approve or not order.pickup_before_request else _restore_pickup(settings, order)
+    order.pickup_before_request = None
+    if order.location_pending:
+        order.location_status = LocationStatus.approved if approve else LocationStatus.declined
+        if approve:
+            order.location = order.location_request
+    order.status = OrderStatus.CREATED if approve or declined_pickup else OrderStatus.CANCELLED
     order.updated_at = clock.now()
     session.flush()
     audit(
@@ -438,9 +545,20 @@ def decide_order_approval(
     note = (note or "").strip()
     if approve:
         notify_customer(session, order, "confirmed", note=note)
+    elif declined_pickup:
+        _text_pickup_declined(session, settings, order, declined_pickup, note)
     else:
         notify_customer(session, order, "declined", note=note)
     return order
+
+
+def _text_pickup_declined(session: Session, settings: Settings, order: Order, declined: str, note: str) -> None:
+    session.refresh(order, ["customer"])
+    if order.customer and order.customer.phone:
+        values = _template_values(settings, order, "changed")
+        values.update(requested_pickup=declined, note_line=note)
+        text = settings.templates.get("pickup_declined_text", PICKUP_DECLINED_TEXT).format(**values)
+        conversations.send_text(session, order.customer.phone, " ".join(text.split()), author="system")
 
 
 def _set_location_request(settings: Settings, order: Order, place: str, *, by_customer: bool) -> None:
@@ -463,7 +581,8 @@ def _set_location_request(settings: Settings, order: Order, place: str, *, by_cu
 
 
 def pending_location_requests(session: Session) -> list[Order]:
-    """Open orders whose customer asked for another pickup place and is waiting for the baker."""
+    """Confirmed orders whose customer asked for another pickup place and is waiting for the baker. Only orders
+    from before these requests held the whole order (see pending_approvals) can be in this state."""
     return list_orders(
         session,
         statuses=[OrderStatus.CREATED, OrderStatus.IN_PROGRESS],
@@ -478,6 +597,8 @@ def decide_location_request(
     settings = get_settings()
     if not order.location_pending:
         raise RuleError(f"Order {order.ref} has no pickup location request waiting for an answer.")
+    if order.awaiting_approval:  # one answer covers the whole order
+        return decide_order_approval(session, order, approve=approve, actor=actor, note=note)
     if order.status in (OrderStatus.COMPLETED, OrderStatus.CANCELLED):
         raise RuleError(f"Order {order.ref} is {order.status.value}.")
     order.location_status = LocationStatus.approved if approve else LocationStatus.declined
@@ -681,13 +802,18 @@ def _template_values(settings: Settings, order: Order, action: str) -> dict:
         "note_line": "",
         "notes": order.notes or "",
         "approval_threshold": settings.approval_loaf_threshold or "",
+        "approval_reason": _approval_reason_line(settings, order),
         "baker": settings.baker_label,
     }
 
 
+PICKUP_DECLINED_TEXT = (
+    "{business_name}: sorry, {baker} can't do pickup on {requested_pickup} for order {ref}. "
+    "Your order is still confirmed for {pickup} at {location}. {note_line}"
+)
 AWAITING_APPROVAL_TEXT = (
     "{business_name}: we got order {ref}. {items}. Total {total}. Pickup {pickup} at {location}. "
-    "Orders over {approval_threshold} loaves need {baker}'s approval, so it is not confirmed yet. "
+    "{approval_reason}, so it is not confirmed yet. "
     "We will text you as soon as she answers."
 )
 DECLINED_TEXT = (
@@ -698,7 +824,7 @@ DECLINED_TEXT = (
 def notify_customer(session: Session, order: Order, action: str, note: str = "") -> None:
     """Text (and optionally email) the customer about an order event.
 
-    action: confirmed, changed or cancelled, or declined (the baker turned down a large order). While the
+    action: confirmed, changed or cancelled, or declined (the baker turned down an order that needed approval). While the
     order waits for the baker's approval, a confirmed or changed order gets the "not confirmed yet" text.
     """
     settings = get_settings()
@@ -715,6 +841,8 @@ def notify_customer(session: Session, order: Order, action: str, note: str = "")
         text = t.get("cancellation_text", "{business_name}: order {ref} cancelled.").format(**values)
         body = t.get("cancellation_email_body", text).format(**values)
     elif order.awaiting_approval:
+        if order.location_pending:
+            values["location"] = order.location_request  # the place they asked for, not the usual one
         text = t.get("order_awaiting_approval_text", AWAITING_APPROVAL_TEXT).format(**values)
         body = text
         values["action"] = "received"
@@ -759,11 +887,19 @@ def baker_order_text(order: Order, action: str, values: dict) -> str:
     else:
         text = f"Order {order.ref} {action} by {who}{contact}: {values['items']}. Pickup {values['pickup']}. Total {values['total']}."
     if order.awaiting_approval:
-        text += (
-            f" That is {order.loaf_count} loaves, over the usual {values['approval_threshold']}, and the customer"
-            " confirmed the amount. It is not confirmed until you approve: text me approve or decline."
-        )
-    if order.location_pending:
+        settings = get_settings()
+        if rules.needs_approval(settings, order.loaf_count):
+            text += (
+                f" That is {order.loaf_count} loaves, over the usual {values['approval_threshold']}, and the customer"
+                " confirmed the amount."
+            )
+        if rules.is_special_pickup(settings, order.pickup_date, order.pickup_time):
+            hours = "; ".join(rules.availability_lines(settings))
+            text += f" Special request: this pickup is outside your regular hours ({hours})."
+        if order.location_pending:
+            text += f" Special request: pickup at {order.location_request} (instead of {values['default_location']})."
+        text += " It is not confirmed until you approve: text me approve or decline."
+    if order.location_pending and not order.awaiting_approval:
         text += (
             f" Location request: {order.location_request} (instead of {values['default_location']})."
             " Text me approve or decline."
@@ -783,7 +919,7 @@ def baker_order_email(settings: Settings, order: Order, action: str, values: dic
     else:
         kind = f"Order {action}"
     if order.awaiting_approval:
-        kind += f" needing your approval ({order.loaf_count} loaves)"
+        kind += f" needing your approval ({', '.join(approval_reasons(settings, order)) or 'see order'})"
     email_values = {
         **values,
         "order_kind": kind,

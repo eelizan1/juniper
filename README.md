@@ -19,7 +19,7 @@ For customers
   too when customer emails are on).
 - Ask about the menu, prices, pickup days and availability.
 - Place, look up, change or cancel an order. Juniper reads back a summary and waits for a yes.
-- Only valid pickup slots are offered, at least 48 hours ahead, never the same day. If a date is
+- Only valid pickup slots are offered, before the order deadline (Monday 5 pm for Wednesday pickup), never the same day. If a date is
   too soon, Juniper suggests the next open dates.
 - Confirmation by text with items, total, pickup window and payment details. Customer emails are
   off for now (`orders.confirmation_channels` in config.yaml); the baker gets an email for every
@@ -71,23 +71,23 @@ In the Text simulator tab, choose who is texting.
 As a new customer:
 1. Text "Hi, can I get 2 white sandwich loaves?" Juniper greets you and asks for your name.
    Send it, and Juniper replies with the menu, prices and heat options, the general pickup hours and
-   the 48-hour notice, and asks what you would like, the pickup date and time, and how you will pay.
+   the order deadline, and asks what you would like, the pickup date and time, and how you will pay.
    Answer with something like "2 white loaves, wed dec 23 at 3pm, venmo". If you leave out the calendar
    date ("wed at 3pm"), Juniper asks which Wednesday. Every order records a pickup time and a payment
    method; orders the baker enters through the Admin assistant need a payment method too. These onboarding texts are written by code
    (`welcome_text` and `ask_details_text` in `agents/customer.py`), so they are the same in the simulator
    and over real SMS.
-2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates.
+2. Ask for a day whose cutoff has passed. Juniper explains why and offers the next open dates. Ask for
+   another day, such as a Friday at 2 pm: Juniper asks for the order details, and the order waits for Jenna's approval.
 3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the baker's
    order email appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
-6. Ask for something out of scope, such as a wedding cake. Juniper offers "Reply HANDOFF to speak
-   with Jenna". Reply HANDOFF, then pick "Baker" and answer yes to "Accept handoff?". Both sides are
+6. Ask to speak with Jenna. Juniper offers "Reply HANDOFF to speak with Jenna". Reply HANDOFF, then pick "Baker" and answer yes to "Accept handoff?". Both sides are
    connected; the baker's texts reach the customer signed "- Jenna". Text "end" to give the chat
    back to Juniper.
 7. Ask something unrelated to bread, such as "write me a poem". Juniper sends the fixed
-   `business.off_topic_reply` from config.yaml, which also offers HANDOFF.
+   `business.off_topic_reply` from config.yaml.
 
 As the baker, open the Admin assistant tab (or pick "Baker" in the Text simulator to text Juniper as
 her phone). The Admin assistant is the same baker agent in its own chat, kept apart from her texts and

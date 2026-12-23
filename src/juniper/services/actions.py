@@ -5,6 +5,8 @@ stores it on the conversation and returns a summary for the agent to read back. 
 action only runs when the agent calls confirm in a LATER turn, that is after the person
 has sent another message (their yes). Code checks that, so a model cannot skip the
 confirmation, and the rules run again at confirm time in case a cutoff passed meanwhile.
+
+The exception is run_now: the baker's approve or decline is already her answer to a question.
 """
 
 from __future__ import annotations
@@ -54,10 +56,15 @@ def confirm(session: Session, conv: Conversation, actor: str) -> dict:
         raise RuleError("The person has not replied to the summary yet. Ask them to confirm and wait for their answer.")
     conv.pending_action = None
     session.flush()
-    result = _execute(session, conv, pending["kind"], pending["payload"], actor)
+    return run_now(session, conv, pending["kind"], pending["payload"], pending["summary"], actor)
+
+
+def run_now(session: Session, conv: Conversation, kind: str, payload: dict, summary: str, actor: str) -> dict:
+    """Carry out an action and log it for this chat."""
+    result = _execute(session, conv, kind, payload, actor)
     # Remember what was done in this chat. Stored texts hold only the agent's words, not its
     # tool calls, so later turns read this log to know the action really ran.
-    orders.audit(session, actor, "agent_action_done", phone=conv.phone, summary=pending["summary"], result=result)
+    orders.audit(session, actor, "agent_action_done", phone=conv.phone, summary=summary, result=result)
     return result
 
 
@@ -91,13 +98,14 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             source=OrderSource.text,
             pickup_time=rules.parse_time(p.get("pickup_time")),
             location_request=p.get("location_request"),
+            special_pickup=bool(p.get("special_pickup")),
         )
         if order.awaiting_approval:
             return {
                 "status": "waiting_for_baker_approval",
                 "order_ref": order.ref,
-                "note": "The order is saved but not confirmed: it is over the usual loaf count and waits for the "
-                "baker's approval. The customer was texted that automatically and will get a text with her answer.",
+                "note": "The order is saved but not confirmed: it waits for the baker's approval "
+                "(large order, or another pickup day, time or place). The customer was texted that automatically and will get a text with her answer.",
             }
         return {
             "status": "done",
@@ -151,6 +159,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             payment_method=p.get("payment_method"),
             pickup_time=rules.parse_time(p.get("pickup_time")),
             location_request=p.get("location_request"),
+            special_pickup=bool(p.get("special_pickup")),
         )
         result = {"status": "done", "order_ref": order.ref, "new_total": str(order.total)}
         if order.awaiting_approval:
@@ -176,6 +185,7 @@ def _execute(session: Session, conv: Conversation, kind: str, p: dict, actor: st
             "status": "done",
             "order_ref": order.ref,
             "location_status": order.location_status.value,
+            "order_status": order.status.value,
             "note": "The customer was texted the answer automatically.",
         }
 

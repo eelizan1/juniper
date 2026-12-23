@@ -32,7 +32,7 @@ def test_confirm_requires_a_later_reply(session, customer):
     result = actions.confirm(session, conv, "customer agent")
     assert result["status"] == "done"
     order = orders.find_order(session, result["order_ref"])
-    assert order.total == Decimal("20.00")
+    assert order.total == Decimal("24.00")
     assert conv.pending_action is None
 
 

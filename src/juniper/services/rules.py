@@ -76,12 +76,29 @@ def check_pickup_date(settings: Settings, day: date, now: datetime) -> PickupChe
     if now >= cutoff:
         return PickupCheck(
             False,
-            f"Orders for {format_date(day)} closed at {format_datetime(cutoff, settings)} "
-            f"({settings.order_cutoff_hours} hours before pickup).",
+            f"Orders for {format_date(day)} closed at {format_datetime(cutoff, settings)}.",
             window,
             cutoff,
         )
     return PickupCheck(True, "ok", window, cutoff)
+
+
+def is_special_pickup(settings: Settings, day: date, at: time | None) -> bool:
+    """A pickup outside the regular days and hours. A customer's order for one waits for the baker's approval."""
+    window = window_for_date(settings, day)
+    return window is None or (at is not None and not window.start <= at <= window.end)
+
+
+def check_special_pickup(settings: Settings, day: date, at: time | None, now: datetime) -> PickupCheck:
+    """Whether a customer may ask the baker for this day and time. Closed dates and past days are refused, and
+    a regular pickup day keeps its order deadline whatever the time."""
+    if at is None:
+        return PickupCheck(False, "Ask the customer what time they would like to pick up first.")
+    if window_for_date(settings, day) is not None or day in settings.closed_dates:
+        return check_pickup_date(settings, day, now)
+    if day <= local_today(settings, now):
+        return PickupCheck(False, f"{format_date(day)} is too soon. Special pickup requests start tomorrow.")
+    return PickupCheck(True, "ok")
 
 
 def parse_time(value: str | None) -> time | None:
@@ -120,6 +137,26 @@ def availability_lines(settings: Settings) -> list[str]:
     return lines
 
 
+def order_deadline_lines(settings: Settings) -> list[str]:
+    """The weekly order deadline for each pickup day, for example 'Monday at 5 pm for Wednesday pickup'."""
+    lines = []
+    for weekday in sorted(settings.schedule):
+        # Any date with this weekday works: the deadline is the same clock time every week.
+        day = date(2024, 1, 1) + timedelta(days=weekday)  # January 1, 2024 was a Monday
+        start = datetime.combine(day, settings.windows[settings.schedule[weekday]].start)
+        cutoff = start - timedelta(hours=settings.order_cutoff_hours)
+        lines.append(f"{cutoff:%A} at {format_time(cutoff)} for {day:%A} pickup")
+    return lines
+
+
+def order_notice_text(settings: Settings) -> str:
+    """When customers must order by. Names the day and time when there is one pickup day a week and the
+    deadline falls within the week before it; otherwise gives the notice period in hours."""
+    if len(settings.schedule) == 1 and settings.order_cutoff_hours < 7 * 24:
+        return f"Please order before {order_deadline_lines(settings)[0]}"
+    return f"Please order at least {settings.order_cutoff_hours} hours before your pickup window starts"
+
+
 def upcoming_closed_dates(settings: Settings, now: datetime, days: int = 60) -> list[tuple[date, str]]:
     """Closed dates from today through the next `days` days, soonest first."""
     today = local_today(settings, now)
@@ -138,6 +175,33 @@ def next_pickup_dates(settings: Settings, now: datetime, count: int = 5, start: 
                 break
         day += timedelta(days=1)
     return found
+
+
+def orderable_menu(settings: Settings, now: datetime) -> list[MenuItem]:
+    """What a customer can order now: active items that can still be picked up on an open day."""
+    upcoming = next_pickup_dates(settings, now, count=1)
+    return settings.active_menu(upcoming[0] if upcoming else local_today(settings, now))
+
+
+def last_pickup_day(settings: Settings, item: MenuItem) -> date | None:
+    """The last open pickup day for a limited-time item, or None for a regular item."""
+    if item.available_until is None:
+        return None
+    for back in range(28):
+        day = item.available_until - timedelta(days=back)
+        if window_for_date(settings, day):
+            return day
+    return item.available_until
+
+
+def check_items_available(settings: Settings, lines: tuple[PricedLine, ...], day: date) -> None:
+    """Limited-time items can't be picked up after their last day."""
+    for line in lines:
+        item = settings.menu[line.item_key]
+        if not item.available_on(day):
+            raise RuleError(
+                f"{item.name} is a limited-time item. The last pickup day for it is {format_date(last_pickup_day(settings, item))}."
+            )
 
 
 def week_bounds(day: date) -> tuple[date, date]:
@@ -264,7 +328,13 @@ def check_customer_can_modify(settings: Settings, status: OrderStatus, pickup_da
         raise RuleError(
             f"This order is {status.value.replace('_', ' ').lower()}, so changes have to go through the baker."
         )
-    if window_for_date(settings, pickup_date) is not None and now >= order_cutoff(settings, pickup_date):
+    if status == OrderStatus.CREATED and window_for_date(settings, pickup_date) is None:
+        # A special day the baker approved has no window, so the notice counts back from the start of the day.
+        start = datetime.combine(pickup_date, time.min, tzinfo=settings.timezone)
+        late = pickup_date not in settings.closed_dates and now >= start - timedelta(hours=settings.order_cutoff_hours)
+    else:
+        late = window_for_date(settings, pickup_date) is not None and now >= order_cutoff(settings, pickup_date)
+    if late:
         raise RuleError("The change deadline for this order has passed, so changes have to go through the baker.")
 
 

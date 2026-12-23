@@ -517,7 +517,11 @@ with tab_orders:
             for o in orders.pending_location_requests(s)
         ]
         big = [
-            (o.ref, o.customer.name if o.customer and o.customer.name else "walk-up", o.loaf_count)
+            (
+                o.ref,
+                o.customer.name if o.customer and o.customer.name else "walk-up",
+                ", ".join(orders.approval_reasons(settings, o)),
+            )
             for o in orders.pending_approvals(s)
         ]
     open_value = sum(r["Total"] for r in rows if r["Status"] != "Cancelled")
@@ -528,8 +532,8 @@ with tab_orders:
     m3.metric("Unpaid", f"${unpaid_value:,.2f}")
     if big:
         st.warning(
-            f"Large orders (over {settings.approval_loaf_threshold} loaves) waiting for your approval: "
-            + "; ".join(f"{ref} ({who}, {n} loaves)" for ref, who, n in big)
+            "Orders waiting for your approval: "
+            + "; ".join(f"{ref} ({who}: {why})" for ref, who, why in big)
             + ". Pick the order below to approve or decline."
         )
     if waiting:
@@ -561,17 +565,18 @@ with tab_orders:
             allowed = sorted(rules.ALLOWED_TRANSITIONS[status], key=lambda x: list(OrderStatus).index(x))
             summary = (
                 f"{order.ref}: {orders.describe_items(order)}, {formatting.format_money(order.total)}, "
-                f"pickup {orders.pickup_text(settings, order.pickup_date, window_label(order.pickup_window) if order.pickup_window else None)}"
+                f"pickup {orders.pickup_text(settings, order.pickup_date, window_label(order.pickup_window) if order.pickup_window else None, order.pickup_time)}"
                 f" at {orders.location_text(settings, order)}"
             )
-            requested = order.location_request if order.location_pending else None
+            requested = order.location_request if order.location_pending and not order.awaiting_approval else None
             needs_ok = order.awaiting_approval
-            loaves = order.loaf_count
+            why = ", ".join(orders.approval_reasons(settings, order))
+            if_declined = "puts it back to its earlier pickup" if order.pickup_before_request else "cancels it"
         st.write(summary)
         if needs_ok:
             st.info(
-                f"This order is {loaves} loaves, over the usual {settings.approval_loaf_threshold}. It is not "
-                "confirmed until you approve it. Declining cancels it. The customer gets a text either way."
+                f"This order needs your approval ({why}). It is not confirmed until you approve it. "
+                f"Declining {if_declined}. The customer gets a text either way."
             )
             ok_note = st.text_input("Note for the customer (optional)", key=f"ok_note_{ref}")
             b1, b2, _ = st.columns([1, 1, 4])
@@ -638,9 +643,11 @@ with tab_orders:
             m_phone = n2.text_input("Phone (optional)")
             m_email = n3.text_input("Email (optional)")
             quantities = {}
-            item_cols = st.columns(len(settings.active_menu()))
-            for col, item in zip(item_cols, settings.active_menu(), strict=True):
-                with col:
+            menu_items = settings.active_menu(today)
+            for i, item in enumerate(menu_items):
+                if i % 3 == 0:  # three items per row
+                    item_cols = st.columns(3)
+                with item_cols[i % 3]:
                     st.markdown(f"**{item.name}** ({formatting.format_money(item.price)})")
                     if item.variants:
                         for v in item.variants:
@@ -770,6 +777,8 @@ with tab_availability:
         )
         same_day = "same-day orders allowed" if settings.same_day_orders else "no same-day orders"
         st.markdown(f"**Order notice:** {av.order_cutoff_hours} hours before the pickup window starts ({same_day}).")
+        for line in rules.order_deadline_lines(settings):
+            st.caption(f"Order before {line}.")
     with right:
         st.markdown("**Closed dates**")
         closed = rules.upcoming_closed_dates(settings, now, days=366)
