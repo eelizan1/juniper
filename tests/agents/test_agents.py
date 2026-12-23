@@ -264,7 +264,12 @@ def test_menu_and_pickup_hours_follow_name_and_email(fresh_db, monkeypatch):
     # General hours and the notice period, not a list of specific dates.
     assert "\n- Wednesday, 12 pm to 5 pm\n" in reply
     assert "Please order before Monday at 5 pm for Wednesday pickup, no same-day orders." in reply
-    assert "Need a different day or time? Just ask, and Jenna will approve or decline it by text." in reply
+    assert (
+        "\nNeed a different location or pickup date? Let me know and I'll send a request to Jenna for approval.\n"
+        in reply
+    )
+    assert "\nPickup location:\n- Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076\n" in reply
+    assert "upon request" not in reply
     assert "HANDOFF" not in reply
     # The only date is the pumpkin spice loaf's last pickup day.
     assert reply.count("December") == 1
@@ -787,9 +792,8 @@ def test_customer_requests_a_pickup_place_and_the_baker_approves_it(fresh_db, mo
 def test_welcome_text_names_the_pickup_location(settings):
     from juniper.agents import customer as customer_agent
 
-    assert (
-        "Pickup is at Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076. Custom pickup locations are available upon request."
-        in (customer_agent.welcome_text(settings, "Ana Lee"))
+    assert "Pickup location:\n- Ace Pickleball Club, 1425 Market Blvd Ste 200, Roswell, GA 30076\n" in (
+        customer_agent.welcome_text(settings, "Ana Lee")
     )
 
 

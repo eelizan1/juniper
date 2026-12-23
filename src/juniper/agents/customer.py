@@ -166,7 +166,7 @@ def welcome_text(settings, name: str | None, now=None) -> str:
         lines.append(line)
     lines.append("")
     if settings.pickup_location:
-        lines.append(f"Pickup is at {settings.pickup_location}. Custom pickup locations are available upon request.")
+        lines += ["Pickup location:", f"- {settings.pickup_location}", ""]
     lines.append("Pickup hours:")
     lines.extend(f"- {line}" for line in rules.availability_lines(settings))
     closed = [
@@ -178,8 +178,10 @@ def welcome_text(settings, name: str | None, now=None) -> str:
         lines.append("Closed " + _and_list(closed) + ".")
     notice = rules.order_notice_text(settings)
     lines.append(notice + ("." if settings.same_day_orders else ", no same-day orders."))
+    lines.append("")
     lines.append(
-        f"Need a different day or time? Just ask, and {settings.baker_label} will approve or decline it by text."
+        "Need a different location or pickup date? Let me know and I'll send a request to "
+        f"{settings.baker_label} for approval."
     )
     lines.append("")
     lines.append(
