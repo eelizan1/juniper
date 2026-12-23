@@ -16,7 +16,6 @@ MON, TUE, WED, THU, FRI, SAT, SUN = (date(2026, 12, d) for d in range(14, 21))
 
 
 @pytest.mark.usefixtures("five_day_week")
-@pytest.mark.usefixtures("five_day_week")
 def test_pickup_windows_follow_schedule(settings):
     assert rules.window_for_date(settings, MON).key == "afternoon"
     assert rules.window_for_date(settings, TUE).key == "evening"
