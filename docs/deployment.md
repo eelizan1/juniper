@@ -10,9 +10,9 @@ The hosted demo has three parts:
 | Database | Supabase Postgres | Free tier. A free project pauses after a week with no activity; restore it from the Supabase dashboard |
 | Twilio SMS webhook (`juniper serve`) | Render | Only needed once real texting is turned on. Free plan sleeps after 15 idle minutes, which can make Twilio time out on the first text; use Starter (about $7 a month) when going live |
 
-Both Streamlit Cloud and Render deploy from the `deploy` branch. CI moves `deploy` to the newest commit
-on `main` only after every test job has passed (lint, tests on Python 3.11 and 3.12, and the tests
-against Postgres), so a red build never reaches the demo. Do not push to `deploy` by hand.
+Both Streamlit Cloud and Render deploy from the `deploy` branch. It moves only when you run
+the Promote to production workflow (GitHub, Actions tab), which refuses a commit that has not passed CI on
+`main`. Do not push to `deploy` by hand.
 
 ## Before it goes on the internet
 

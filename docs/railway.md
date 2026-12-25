@@ -14,16 +14,17 @@ other build settings.
 
 The project has two environments, each with its own services, variables and database:
 
-| | `production` | `dev` |
+| | `production` | `staging` |
 | --- | --- | --- |
 | Data | Real orders | Made-up orders |
 | Texts | Real, once Twilio is moved over | Simulated |
 | Simulator, sample data and clear data buttons | Off | On |
-| Deploys | By hand, when you release | On every merge to `main`, after the tests pass |
+| Branch | `deploy` | `main` |
+| Deploys | When you run Promote to production | On every merge to `main`, after the tests pass |
 
 ## 1. Create the project, in `production`
 
-Keep `ENABLE_SMS_TWILIO=false` here until the move in step 4.
+Keep `ENABLE_SMS_TWILIO=false` here until the move in section 5.
 
 1. New Project, then add a Postgres database. Leave its name as `Postgres`.
 2. Add a service from the GitHub repository `eelizan1/juniper` and name it `juniper-api`. The names matter, because the
@@ -42,8 +43,8 @@ Keep `ENABLE_SMS_TWILIO=false` here until the move in step 4.
    ANTHROPIC_API_KEY=(the Claude API key)
    ```
 
-4. In its settings, set the healthcheck path to `/healthz` and the branch to `deploy`, which only moves after the tests
-   pass.
+4. In its settings, set the healthcheck path to `/healthz` and the branch to `deploy`, which only moves when you
+   run Promote to production (section 4).
 5. Add a service from `eelizan1/juniper-ui`, name it `juniper-ui`, and give it these variables:
 
    ```
@@ -53,13 +54,14 @@ Keep `ENABLE_SMS_TWILIO=false` here until the move in step 4.
 
 6. Deploy, then generate a domain for `juniper-ui` under Settings, Networking, with port 8080. Open it and sign in with
    `JUNIPER_APP_PASSWORD`. Juniper creates its tables on the first start.
-7. In both services' settings, disable automatic deploys. To release, open the command palette (Cmd+K) and choose
-   Deploy Latest Commit.
+7. Run Promote to production once in `juniper-ui`, which creates its `deploy` branch, then set that service's branch to
+   `deploy`. On both services turn automatic deploys on and leave Wait for CI off: the workflow has already checked the
+   tests, and none run on `deploy`.
 8. Open the Postgres service's Backups tab and turn on the daily schedule. On the Hobby plan it is off until you do.
 
-## 2. Add `dev`
+## 2. Add `staging`
 
-1. In the environment menu at the top, choose New Environment, Duplicate Environment, and name it `dev`.
+1. In the environment menu at the top, choose New Environment, Duplicate Environment, and name it `staging`.
 2. Review the staged changes before deploying them. Sealed variables are not copied. Change these on `juniper-api`:
 
    ```
@@ -67,16 +69,30 @@ Keep `ENABLE_SMS_TWILIO=false` here until the move in step 4.
    JUNIPER_APP_PASSWORD=(a different password)
    ```
 
+   If `DATABASE_URL` was pasted in rather than a reference, replace it with the one from this environment's Postgres.
+   Use the private address (`postgres.railway.internal`), not the public one (`proxy.rlwy.net`).
+
    Check that `ENABLE_SMS_TWILIO` and `ENABLE_EMAIL_RESEND` are `false`. Never put the Twilio values here.
 3. Set the branch to `main` on both services, turn automatic deploys on, and turn on Wait for CI.
 4. Generate a domain for `juniper-ui` and sign in. The label at the top says "Test data". If any order is listed, stop:
    the database was copied or shared, and Clear data would delete it.
 
-## 3. Test in `dev`
+## 3. Test in `staging`
 
 Load the sample data, text as a customer and as the baker in the simulator, and use the order buttons.
 
-## 4. Move the live service
+## 4. Release to `production`
+
+In each repository that changed, on GitHub: Actions, Promote to production, Run workflow. It checks that the commit is
+on `main` and passed CI, then moves `deploy` to it, and Railway deploys it. If both changed, release `juniper` first and
+wait for it to be online.
+
+To roll back, run it again with an older commit, or redeploy an earlier deployment in Railway.
+
+Until section 6 is done, Render and Streamlit Cloud also deploy from this repository's `deploy` branch, so a release
+updates them too.
+
+## 5. Move the live service
 
 Do this together and at a quiet time. Render, Streamlit and Supabase stay as they are, so going back means pointing
 Twilio at Render again.
@@ -88,7 +104,7 @@ Twilio at Render again.
 3. `/healthz` on that domain should say `"sms": "twilio"`.
 4. In the Twilio Messaging Service, change the webhook to `https://THAT-DOMAIN/webhooks/twilio/sms` and send a text.
 
-## 5. Remove Streamlit, Render and Supabase
+## 6. Remove Streamlit, Render and Supabase
 
 Once the dashboard has run in `production` for a while, delete `src/juniper/ui`, the `demo` extra, `.streamlit`,
 `render.yaml` and `requirements.txt`, then close the old services.
