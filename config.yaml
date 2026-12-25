@@ -8,7 +8,7 @@ business:
   # First reply to a new customer. Asks for the full name only while customer emails are off
   # (orders.confirmation_channels); ask for an email too if you turn them back on.
   greeting: >-
-    Hi, this is Juniper Sourdough! We bake small-batch sourdough for pickup.
+    Hi, this is Jenna's Sourdough! We bake small-batch sourdough for pickup.
     Before we get started, could you tell me your full name?
   # The baker's first name. It signs her replies to customers ("- Jenna") and is how Juniper refers to her.
   baker_name: Jenna
