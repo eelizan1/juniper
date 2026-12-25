@@ -29,6 +29,7 @@ def make_client(**changes) -> TestClient:
         "twilio_sms_enabled": False,
         "dashboard_enabled": True,
         "test_tools_enabled": True,
+        "clear_data_enabled": False,
         **changes,
     }
     return TestClient(web.create_app(replace(get_secrets(), **values)), headers=HEADERS)
@@ -90,11 +91,11 @@ def test_everything_needs_sign_in(anonymous, method, path):
 
 def test_wrong_password_and_sign_out(anonymous):
     assert anonymous.post("/api/login", json={"password": "nope"}).json() == {"error": "wrong_password"}
-    assert anonymous.get("/api/session").json() == {"signed_in": False, "test_tools": False}
+    assert anonymous.get("/api/session").json() == {"signed_in": False, "test_tools": False, "clear_data": False}
     response = anonymous.post("/api/login", json={"password": PASSWORD})
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie
-    assert anonymous.get("/api/session").json() == {"signed_in": True, "test_tools": True}
+    assert anonymous.get("/api/session").json() == {"signed_in": True, "test_tools": True, "clear_data": True}
     anonymous.post("/api/logout")
     assert anonymous.get("/api/dashboard").status_code == 401
 
@@ -248,6 +249,18 @@ def test_sample_data_loads_once_and_clears(client):
 def test_no_test_tools_with_real_texting_or_when_off(fresh_db, changes):
     client = make_client(**changes)
     client.post("/api/login", json={"password": PASSWORD})
-    assert client.get("/api/session").json() == {"signed_in": True, "test_tools": False}
+    assert client.get("/api/session").json() == {"signed_in": True, "test_tools": False, "clear_data": False}
     for path in ("/api/test/text", "/api/test/sample", "/api/test/clear"):
         assert client.post(path, json={"confirm": "delete everything"}).status_code == 404
+
+
+def test_clear_data_can_be_on_by_itself_with_real_texting(fresh_db):
+    client = make_client(twilio_sms_enabled=True, clear_data_enabled=True)
+    assert client.post("/api/test/clear", json={"confirm": "delete everything"}).status_code == 401
+    client.post("/api/login", json={"password": PASSWORD})
+    assert client.get("/api/session").json() == {"signed_in": True, "test_tools": False, "clear_data": True}
+    place()
+    for path in ("/api/test/text", "/api/test/sample"):
+        assert client.post(path, json={}).status_code == 404
+    assert client.post("/api/test/clear", json={"confirm": "delete everything"}).status_code == 200
+    assert client.get("/api/dashboard").json()["orders"] == []

@@ -5,6 +5,7 @@ the baker's texts, so the rules, the audit log and the customer texts are the sa
 {"error": code, "message": words for the baker, when there are any}.
 
 The simulator, sample data and clear data routes only exist with ENABLE_TEST_TOOLS on and real texting off.
+ENABLE_CLEAR_DATA adds the clear data route alone, whether or not texting is real.
 """
 
 from __future__ import annotations
@@ -263,6 +264,8 @@ def add_dashboard(app: FastAPI, secrets: Secrets) -> None:
     test_tools = secrets.test_tools_allowed
     if secrets.test_tools_enabled and not test_tools:
         log.warning("ENABLE_TEST_TOOLS is ignored while ENABLE_SMS_TWILIO is on")
+    if secrets.clear_data_enabled:
+        log.warning("ENABLE_CLEAR_DATA is on: the dashboard can delete every order. Turn it off before real orders")
 
     def from_dashboard(request: Request, response: Response) -> None:
         response.headers["Cache-Control"] = "no-store"
@@ -296,7 +299,11 @@ def add_dashboard(app: FastAPI, secrets: Secrets) -> None:
     @public.get("/session")
     def session_state(request: Request) -> dict:
         signed = is_signed_in(request)
-        return {"signed_in": signed, "test_tools": signed and test_tools}
+        return {
+            "signed_in": signed,
+            "test_tools": signed and test_tools,
+            "clear_data": signed and secrets.clear_data_allowed,
+        }
 
     @public.post("/login")
     def login(body: LoginBody, response: Response) -> dict:
@@ -362,6 +369,8 @@ def add_dashboard(app: FastAPI, secrets: Secrets) -> None:
                 "customers_added": after[0] - before[0],
                 "orders_added": after[1] - before[1],
             }
+
+    if secrets.clear_data_allowed:
 
         @private.post("/test/clear")
         def clear(body: ClearBody) -> dict:
