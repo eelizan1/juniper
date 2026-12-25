@@ -168,11 +168,17 @@ class Secrets:
     dashboard_enabled: bool = False
     # The dashboard's text simulator, sample data and clear data buttons. Same defaults.
     test_tools_enabled: bool = False
+    # The clear data button on its own, which also works with real texting on. For testing before real orders.
+    clear_data_enabled: bool = False
 
     @property
     def test_tools_allowed(self) -> bool:
         """Never next to real texting: they would text real people and could delete real orders."""
         return self.test_tools_enabled and not self.twilio_sms_enabled
+
+    @property
+    def clear_data_allowed(self) -> bool:
+        return self.test_tools_allowed or self.clear_data_enabled
 
     @property
     def hosted(self) -> bool:
@@ -335,6 +341,7 @@ def load_secrets() -> Secrets:
         email_from=_env("EMAIL_FROM", DEFAULT_EMAIL_FROM),
         dashboard_enabled=_env_flag("ENABLE_DASHBOARD_API", default=local),
         test_tools_enabled=_env_flag("ENABLE_TEST_TOOLS", default=local),
+        clear_data_enabled=_env_flag("ENABLE_CLEAR_DATA"),
     )
 
 

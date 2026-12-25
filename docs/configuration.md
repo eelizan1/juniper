@@ -111,6 +111,7 @@ Environment variables (see `.env.example`):
 | `PUBLIC_BASE_URL` | Public URL of `juniper serve`, used to check Twilio webhook signatures |
 | `ENABLE_DASHBOARD_API` | `true` adds the `/api` routes the React dashboard uses. On by default with SQLite, off on a hosted database |
 | `ENABLE_TEST_TOOLS` | `true` adds the dashboard's text simulator, sample data and clear data. Same defaults; ignored while `ENABLE_SMS_TWILIO` is on |
+| `ENABLE_CLEAR_DATA` | `true` adds only the clear data button, even while `ENABLE_SMS_TWILIO` is on. It deletes every order, customer and text, so turn it off before real orders. Off by default |
 | `ENABLE_EMAIL_RESEND` | `true` sends real email through Resend; `false` (default) keeps email in the outbox |
 | `RESEND_API_KEY` | Resend API key, needed only with `ENABLE_EMAIL_RESEND=true` |
 | `EMAIL_FROM` | Sender address; blank uses Resend's test sender `onboarding@resend.dev` |
