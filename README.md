@@ -113,7 +113,7 @@ variables (see `.env.example`). Details are in [docs/configuration.md](docs/conf
 ## Project layout
 
 ```
-.github/workflows/   CI: lint and tests on every push and pull request; promotes main to the deploy branch
+.github/workflows/   CI: lint and tests on pull requests and main; Promote to production moves the deploy branch
 docs/                Architecture, configuration and development notes
 scripts/             Setup and demo helper scripts
 src/juniper/         The Python package
