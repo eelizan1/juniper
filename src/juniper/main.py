@@ -6,7 +6,7 @@ juniper seed       Load sample customers and orders
 juniper reset-db   Delete all data and recreate the tables
 juniper reset-availability  Replace the baker's pickup hour changes with config.yaml's values
 juniper chat PHONE Text Juniper from the terminal as PHONE (the baker's number or a customer's)
-juniper serve      Start the web server with the Twilio SMS webhook
+juniper serve      Start the web server: the Twilio SMS webhook and the dashboard API
 """
 
 from __future__ import annotations
@@ -100,6 +100,9 @@ def _serve(args: argparse.Namespace) -> int:
     sms_mode = "Twilio" if secrets.twilio_sms_enabled else "simulator (ENABLE_SMS_TWILIO is off)"
     email_mode = "Resend" if secrets.resend_email_enabled else "outbox only (ENABLE_EMAIL_RESEND is off)"
     print(f"SMS: {sms_mode}. Email: {email_mode}. Webhook: POST {secrets.public_base_url or ''}{WEBHOOK_PATH}")
+    if secrets.dashboard_enabled:
+        tools = "on" if secrets.test_tools_allowed else "off"
+        print(f"Dashboard API: on. Test tools: {tools}. {secrets.app_password_problem() or ''}".rstrip())
     uvicorn.run(create_app(secrets), host=args.host, port=args.port)
     return 0
 
@@ -130,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument("phone", help="Sender phone number")
     chat.set_defaults(func=_chat)
 
-    serve = sub.add_parser("serve", help="Start the web server with the Twilio SMS webhook")
+    serve = sub.add_parser("serve", help="Start the web server: the Twilio SMS webhook and the dashboard API")
     serve.add_argument("--host", default="0.0.0.0")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=_serve)

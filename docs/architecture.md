@@ -78,6 +78,7 @@ keep the item name and price they were placed with, so history stays correct whe
 | Conversations and message storage | `juniper.services.conversations` |
 | SMS and email transports (simulator, Twilio) | `juniper.services.messaging` |
 | Twilio inbound SMS webhook (`juniper serve`) | `juniper.web.app` |
+| React dashboard API and its sign-in | `juniper.web.dashboard`, `juniper.web.auth` |
 | Claude tool-use loop and history | `juniper.agents.base` |
 | Customer and baker agents and their tools | `juniper.agents.customer`, `juniper.agents.baker` |
 | Database schema and sessions | `juniper.models.orm`, `juniper.models.database` |

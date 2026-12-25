@@ -1,5 +1,7 @@
 # Deployment
 
+This is the setup in use today. The move to Railway is in [railway.md](railway.md).
+
 The hosted demo has three parts:
 
 | Part | Service | Notes |
