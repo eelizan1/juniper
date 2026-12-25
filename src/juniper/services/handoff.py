@@ -10,8 +10,11 @@
 4. Connected: Juniper stays quiet with that customer and forwards their texts to the baker. Her
    replies go out at once, signed with her name (no confirm step). With several chats open she starts
    a reply with the customer's name ("Ana: ..."); if she does not, the baker agent asks who it is for.
-5. End: she texts "end" and the customer is told Juniper is back. A chat with no texts either way for
-   30 minutes also ends: on the customer's next text Juniper answers again and the baker is told.
+   She gets no text back when a reply goes out.
+5. End: she texts "end handshake" and the customer is told Juniper is back. Code, not the model, catches
+   the phrase. It is not just "end" because Twilio treats that word as an opt-out. A chat with no texts
+   either way for 30 minutes also ends: on the customer's next text Juniper answers again and the baker
+   is told.
 
 Juniper's own errors never start a handoff: the customer gets an apology, the baker an alert.
 """
@@ -38,6 +41,16 @@ REQUEST_HOURS = 24
 # How far back to look for the customer's words to show the baker with a request.
 RECENT_WORDS = timedelta(hours=1)
 RECENT_TEXTS = 3
+
+# What the baker texts to end a chat. A bare "end" would opt her phone out of texts on Twilio.
+END_PHRASE = "end handshake"
+# "end handshake", "end handshake Ana", "end handshake with Ana" or "Ana: end handshake".
+END_REQUEST = re.compile(
+    r"^\s*(?:(?P<before>.+?)\s*:\s*)?end\s+(?:the\s+)?hand\s*-?\s*(?:shake|off)"
+    r"(?:\s+(?:(?:with|for)\s+)?(?P<after>.+?))?[\s.!]*$",
+    re.IGNORECASE,
+)
+BARE_END = re.compile(r"^\s*end[\s.!]*$", re.IGNORECASE)
 
 KEYWORD = re.compile(r"^\s*hand\s*-?\s*off\s*[.!]*\s*$", re.IGNORECASE)
 
@@ -214,6 +227,28 @@ def request(session: Session, conv: Conversation) -> None:
 # ---------------------------------------------------------------- baker side
 
 
+def handle_baker_text(session: Session, body: str, *, actor: str) -> str | None:
+    """End a chat when the baker texts "end handshake". Returns the text for her, or None when her text
+    is for the baker agent."""
+    chats = open_handoffs(session)
+    match = END_REQUEST.match(body)
+    if not match:
+        if chats and BARE_END.match(body):
+            return f"To end the chat, text {END_PHRASE}."
+        return None
+    if not chats:
+        return "You're not connected to a customer right now."
+    name = (match["before"] or match["after"] or "").strip().lower()
+    if name and name not in ("please", "now", "thanks"):
+        found = [c for c in chats if name in _who(session, c.phone).lower()]
+    else:
+        found = chats
+    if len(found) != 1:
+        names = "; ".join(_who(session, c.phone) for c in chats)
+        return f"Which chat should I end? Connected: {names}. Text {END_PHRASE} and the customer's name."
+    return end(session, found[0].phone, actor=actor)
+
+
 def accept(session: Session, phone: str | None, *, actor: str) -> str:
     """Connect the baker with a waiting customer. Returns the text for the baker."""
     phone = _pick(pending_requests(session), phone, "handoff request waiting")
@@ -225,7 +260,7 @@ def accept(session: Session, phone: str | None, *, actor: str) -> str:
     conversations.send_text(session, phone, f"You're now connected to {_baker()}.", author="system")
     return (
         f"You're now connected to {_who(session, phone)}. Your texts go to them, signed with your name. "
-        "Text end when you're done."
+        f"Text {END_PHRASE} when you're done."
     )
 
 
@@ -256,7 +291,7 @@ def connect(session: Session, phone: str, *, actor: str) -> str:
     conv.handoff_requested_at = None
     orders.set_handoff(session, phone, True, actor=actor)
     conversations.send_text(session, phone, f"You're now connected to {_baker()}.", author="system")
-    return f"You're now connected to {_who(session, phone)}. Text end when you're done."
+    return f"You're now connected to {_who(session, phone)}. Text {END_PHRASE} when you're done."
 
 
 def reply(session: Session, phone: str | None, body: str, *, actor: str) -> str:

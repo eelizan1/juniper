@@ -27,7 +27,7 @@ Baker side: she gets "Ana Lee requested to speak with you. Accept handoff?" and 
 (with several waiting, "yes Ana"). Once connected, the customer's texts are forwarded to her and what
 she texts back goes to them right away, signed with `business.baker_name`, with no confirm step. With
 several chats connected she starts a reply with the customer's name ("Ana: ..."), and Juniper asks if
-it cannot tell who a reply is for. She texts "end" to give the chat back. A chat with no texts either
+it cannot tell who a reply is for. She texts "end handshake" to give the chat back. A chat with no texts either
 way for 30 minutes goes back to Juniper on the customer's next text, and she is told.
 
 ## Another pickup date, time or location needs the baker's OK
