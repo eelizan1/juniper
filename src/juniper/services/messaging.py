@@ -11,6 +11,10 @@ Tests and other callers can swap transports with set_transports().
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -60,11 +64,32 @@ def split_body(body: str, limit: int = TWILIO_MAX_BODY) -> list[str]:
     return parts
 
 
+# A text goes to a phone only once the one before it has arrived, because carriers can deliver texts sent close
+# together in the wrong order. Not every carrier reports arrival, so the wait has a limit.
+MAX_ORDER_WAIT_SECONDS = 60
+STATUS_CHECK_SECONDS = 1
+FINISHED_STATUSES = {"delivered", "read", "undelivered", "failed", "canceled"}
+
+
+@dataclass
+class _Line:
+    """The texts to one phone: those waiting to go, and the last one sent."""
+
+    waiting: deque[str] = field(default_factory=deque)
+    busy: bool = False  # a thread is sending, and will also send whatever is added to waiting
+    last_sid: str | None = None
+    last_sent: float = 0.0
+    sender: threading.Thread | None = None
+
+
 class TwilioSmsTransport:
     """Sends texts through the Twilio REST API (needs the twilio extra and a registered number).
 
     Delivery failures are logged, never raised: the message is already recorded, and a failed
     send must not undo the agent's turn or crash the inbound handler.
+
+    A text goes out right away, unless one was sent to the same phone in the last minute. Then it is
+    sent from a background thread, once Twilio reports that the earlier one arrived.
     """
 
     def __init__(self, account_sid: str, auth_token: str, from_number: str, client: Any | None = None):
@@ -74,20 +99,73 @@ class TwilioSmsTransport:
             client = Client(account_sid, auth_token)
         self.client = client
         self.from_number = from_number
+        self._lines: dict[str, _Line] = {}
+        self._lock = threading.Lock()
+        self._closing = threading.Event()
 
     def deliver(self, to_phone: str, body: str) -> None:
+        with self._lock:
+            line = self._lines.setdefault(to_phone, _Line())
+            line.waiting.extend(split_body(body))
+            if line.busy or not line.waiting:
+                return
+            line.busy = True
+            first = None if self._in_flight(line) else line.waiting.popleft()
+        if first is not None:
+            self._send(line, to_phone, first)
+            with self._lock:
+                if not line.waiting:
+                    line.busy = False
+                    return
+        line.sender = threading.Thread(target=self._send_waiting, args=(line, to_phone), name="sms")
+        line.sender.start()
+
+    def close(self) -> None:
+        """The server is stopping: send what is waiting now instead of holding it for its turn."""
+        self._closing.set()
+        for line in list(self._lines.values()):
+            if line.sender is not None:
+                line.sender.join(timeout=5)
+
+    def _in_flight(self, line: _Line) -> bool:
+        return line.last_sid is not None and time.monotonic() - line.last_sent < MAX_ORDER_WAIT_SECONDS
+
+    def _send_waiting(self, line: _Line, to_phone: str) -> None:
+        while True:
+            with self._lock:
+                if not line.waiting:
+                    line.busy = False
+                    return
+                part = line.waiting.popleft()
+            self._wait_for_last(line, to_phone)
+            self._send(line, to_phone, part)
+
+    def _wait_for_last(self, line: _Line, to_phone: str) -> None:
+        """Return once the last text to this phone arrived or failed, or has had long enough."""
+        while self._in_flight(line) and not self._closing.is_set():
+            try:
+                if self.client.messages(line.last_sid).fetch().status in FINISHED_STATUSES:
+                    return
+            except Exception as exc:
+                log.warning("Could not check SMS %s: %s", line.last_sid, exc)
+            self._closing.wait(STATUS_CHECK_SECONDS)
+        if line.last_sid and not self._closing.is_set():
+            log.warning("SMS %s to %s not reported delivered in time, sending the next one", line.last_sid, to_phone)
+
+    def _send(self, line: _Line, to_phone: str, part: str) -> None:
         from twilio.base.exceptions import TwilioRestException
 
-        for part in split_body(body):
-            try:
-                message = self.client.messages.create(to=to_phone, from_=self.from_number, body=part)
-            except TwilioRestException as exc:
-                log.error("Twilio refused SMS to %s: status %s, code %s: %s", to_phone, exc.status, exc.code, exc.msg)
-                return
-            except Exception:
-                log.exception("Could not send SMS to %s through Twilio", to_phone)
-                return
-            log.info("SMS to %s sent through Twilio, sid %s", to_phone, message.sid)
+        line.last_sid = None  # a text that fails to send holds nothing up
+        try:
+            message = self.client.messages.create(to=to_phone, from_=self.from_number, body=part)
+        except TwilioRestException as exc:
+            log.error("Twilio refused SMS to %s: status %s, code %s: %s", to_phone, exc.status, exc.code, exc.msg)
+            return
+        except Exception:
+            log.exception("Could not send SMS to %s through Twilio", to_phone)
+            return
+        line.last_sid, line.last_sent = message.sid, time.monotonic()
+        log.info("SMS to %s sent through Twilio, sid %s", to_phone, message.sid)
 
 
 RESEND_API_URL = "https://api.resend.com/emails"
@@ -167,6 +245,12 @@ def sms() -> SmsTransport:
 
         _sms = build_sms_transport(get_secrets())
     return _sms
+
+
+def close() -> None:
+    """Call when the process is stopping, so no text is left waiting for its turn."""
+    if isinstance(_sms, TwilioSmsTransport):
+        _sms.close()
 
 
 def email() -> EmailTransport:

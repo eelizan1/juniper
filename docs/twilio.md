@@ -26,6 +26,8 @@ Twilio number --POST--> /webhooks/twilio/sms   (juniper serve, FastAPI)
   straight away and the reply goes out separately through the REST API.
 - If Twilio refuses a message (for example because the recipient opted out) the error is logged
   with its Twilio error code. The conversation carries on and the message stays in the database.
+- Carriers can deliver texts sent close together in the wrong order. So a text to a phone that was texted in the
+  last minute waits until Twilio reports the earlier one delivered (or failed), for at most a minute.
 - Replies longer than 1600 characters (Twilio's limit for one message) are split at word breaks.
   Shorter replies are sent whole and Twilio joins the segments on the phone.
 
