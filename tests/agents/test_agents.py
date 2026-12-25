@@ -415,12 +415,17 @@ def test_jenna_accepts_and_both_sides_are_connected(fresh_db, monkeypatch):
 
     # Her reply goes straight out, signed, with no confirm step.
     use(monkeypatch, [[tool("reply_to_customer", body="Yes, I can! What flavor?")], [text("Sent.")]])
-    router.handle_inbound(_baker(), "Yes, I can! What flavor?")
+    assert router.handle_inbound(_baker(), "Yes, I can! What flavor?") is None
     assert _last(NEW) == "Yes, I can! What flavor?\n- Jenna"
+    assert _last(_baker()) == "Yes, I can! What flavor?"  # no "Sent" text back to her
 
-    # She ends it and Juniper takes back over.
-    use(monkeypatch, [[tool("end_handoff")], [text("Disconnected.")]])
-    router.handle_inbound(_baker(), "end")
+    # "end" is a Twilio opt-out word: it only gets a reminder, and never reaches the customer.
+    use(monkeypatch, [])
+    assert router.handle_inbound(_baker(), "end") == "To end the chat, text end handshake."
+    assert _conv(NEW).handoff is True
+
+    # She ends it, with no agent turn, and Juniper takes back over.
+    assert router.handle_inbound(_baker(), "End handshake.") == f"Disconnected. Juniper is back with Ana Lee ({NEW})."
     assert _last(NEW).startswith("Jenna has left the chat. You're back with Juniper")
     assert _conv(NEW).handoff is False
     use(monkeypatch, [[text("Hi Ana, what can I get you?")]])
@@ -461,6 +466,35 @@ def test_two_requests_at_once_need_a_name(fresh_db, monkeypatch):
     router.handle_inbound(_baker(), "Luis: Yes, by the dozen.")
     assert _last(other) == "Yes, by the dozen.\n- Jenna"
     assert _last(NEW) == "You're now connected to Jenna."
+
+    # Ending needs a name too.
+    use(monkeypatch, [])
+    assert router.handle_inbound(_baker(), "end handshake").startswith("Which chat should I end?")
+    assert _conv(NEW).handoff is True and _conv(other).handoff is True
+    router.handle_inbound(_baker(), "end handshake with Luis")
+    assert _conv(NEW).handoff is True and _conv(other).handoff is False
+    assert router.handle_admin("Ana: end handshake").startswith("Disconnected.")
+    assert _conv(NEW).handoff is False
+    assert router.handle_inbound(_baker(), "end handshake") == "You're not connected to a customer right now."
+
+
+def test_replies_during_a_handoff_are_marked_done_in_the_history(fresh_db, monkeypatch):
+    """With no text back, two replies in a row must not look like one unanswered message to the agent."""
+    from juniper.services import conversations
+
+    _request(monkeypatch)
+    use(monkeypatch, [[tool("accept_handoff")], [text("Connected.")]])
+    router.handle_inbound(_baker(), "yes")
+    use(monkeypatch, [[tool("reply_to_customer", body="Sure")], [text("Sent")]])
+    router.handle_inbound(_baker(), "Sure")
+    use(monkeypatch, [[tool("reply_to_customer", body="")], [text("That did not go out.")]])
+    assert router.handle_inbound(_baker(), "Which day?") == "That did not go out."  # a failure is still told
+    with db.session_scope() as s:
+        conv = conversations.get_conversation(s, _baker())
+        turns = base.history_to_messages(conversations.recent_messages(s, conv))
+    assert [t["role"] for t in turns[-4:]] == ["user", "assistant", "user", "assistant"]
+    assert turns[-4]["content"] == "Sure" and "reply_to_customer" in turns[-3]["content"]
+    assert turns[-2]["content"] == "Which day?"
 
 
 def test_handoff_ends_after_30_minutes_with_no_texts(fresh_db, monkeypatch):

@@ -68,12 +68,13 @@ no is for it. If she also has a proposal waiting for a yes, ask which she means.
 the tool's text.
 - While connected, Juniper stays quiet with that customer and forwards their texts to her. When she \
 writes something meant for a connected customer, send it at once with reply_to_customer: her exact \
-words, no read-back, no confirm. With more than one chat connected she starts a reply with the \
+words, no read-back, no confirm. Then reply with only the word Sent (Juniper does not text it to her). With more than one chat connected she starts a reply with the \
 customer's name ("Ana: ..."): send it to that customer and leave the name prefix out. If it is not clear \
 who it is for, ask her (list the chats by name) and send nothing yet. A question or task for you \
 (orders, hours, counts) is not a reply.
-- When she says end, done or disconnect for a customer, call end_handoff and reply with the tool's text; \
-the customer is told Juniper is back. A chat with no texts either way for 30 minutes ends on its own. \
+- She ends a customer's chat by texting "end handshake", and Juniper handles that itself: the customer is \
+told Juniper is back. Words like done or bye do not end it, because they may be meant for the customer. If she \
+clearly asks in other words to be disconnected, call end_handoff and reply with the tool's text. A chat with no texts either way for 30 minutes ends on its own. \
 She can also join a customer's chat herself with connect_customer.
 - A manual order needs a payment method (how the customer pays or will pay). If she did not say, ask \
 before proposing it. A pickup time is optional; record it when she gives one.
@@ -108,6 +109,13 @@ def _recent_dates(settings) -> str:
     today = rules.local_today(settings, clock.now())
     days = [today - timedelta(days=n) for n in range(1, 15)]
     return "Recent dates (weeks start on Monday): " + ", ".join(f"{d:%a} {d.isoformat()}" for d in days) + "."
+
+
+def only_replied_to_customer(reply: AgentReply) -> bool:
+    """The turn did nothing but pass the baker's words to a connected customer, and it worked."""
+    return bool(reply.tools_used) and all(
+        t.startswith("reply_to_customer(") and not t.endswith(" failed") for t in reply.tools_used
+    )
 
 
 def build_tools(session: Session, conv: Conversation) -> list[Tool]:
@@ -572,7 +580,7 @@ def build_tools(session: Session, conv: Conversation) -> list[Tool]:
         ),
         Tool(
             "end_handoff",
-            "She is done with a connected customer: give the chat back to Juniper and tell the customer. "
+            "She asked to be disconnected from a customer: give the chat back to Juniper and tell the customer. "
             "phone may be left out when only one chat is connected.",
             {"phone": {"type": "string"}},
             end_handoff,

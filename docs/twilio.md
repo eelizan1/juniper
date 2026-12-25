@@ -132,7 +132,8 @@ texts to numbers that opted out. Juniper does not fight this. When a whole messa
 opt-out keywords (STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPTOUT), an opt-in keyword
 (START, UNSTOP) or HELP or INFO, Juniper records it in the conversation but does not run an agent
 on it, and for opt-outs it texts the baker so she knows. A customer who texts only "cancel" has
-opted out; to cancel an order they need a longer message such as "cancel my order".
+opted out; to cancel an order they need a longer message such as "cancel my order". For the same reason
+the baker ends a handoff with "end handshake", not "end".
 
 YES is also one of Twilio's default opt-in keywords, and customers reply "yes" to confirm orders.
 Juniper passes "yes" to the agent as usual. If Twilio's own opt-in confirmation reply turns out

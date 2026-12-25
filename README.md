@@ -30,7 +30,7 @@ For the baker
   enter orders by hand, see how many loaves to bake, or send a customer a message.
 - A text on her phone for every new order, and for changes and cancellations made by customers.
 - Customers can ask for her by replying HANDOFF. She accepts or declines by text; once connected,
-  whatever she texts back goes straight to them, signed with her name, until she texts "end".
+  whatever she texts back goes straight to them, signed with her name, until she texts "end handshake".
 - A web view with an orders table, a pickup calendar, every conversation, sent emails and an
   audit log of every action.
 
@@ -84,8 +84,8 @@ As a new customer:
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
 5. Text "change my order to 3 loaves" or "cancel my order".
 6. Ask to speak with Jenna. Juniper offers "Reply HANDOFF to speak with Jenna". Reply HANDOFF, then pick "Baker" and answer yes to "Accept handoff?". Both sides are
-   connected; the baker's texts reach the customer signed "- Jenna". Text "end" to give the chat
-   back to Juniper.
+   connected; the baker's texts reach the customer signed "- Jenna". Text "end handshake" to
+   give the chat back to Juniper.
 7. Ask something unrelated to bread, such as "write me a poem". Juniper sends the fixed
    `business.off_topic_reply` from config.yaml.
 

@@ -36,7 +36,7 @@ agent and every other number is a customer.
   Juniper offers "Reply HANDOFF to speak with Jenna". Juniper never starts a handoff itself. On
   HANDOFF the baker is asked "Accept handoff?". When she says yes, both sides are told they are
   connected; Juniper then stays quiet with that customer, forwards their texts to her, and sends her
-  replies straight out, signed with her name. She texts "end" to give the chat back, and the customer
+  replies straight out, signed with her name. She texts "end handshake" to give the chat back, and the customer
   is told Juniper is back (a chat with no texts either way for 30 minutes also ends). If Juniper
   itself fails, the customer gets an apology and the baker an alert, with no handoff. See
   `juniper.services.handoff`.

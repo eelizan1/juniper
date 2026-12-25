@@ -100,6 +100,9 @@ def history_to_messages(history: list[Message]) -> list[dict]:
             turns[-1]["content"] += "\n\n" + text
         else:
             turns.append({"role": role, "content": text})
+        if msg.direction == Direction.inbound and msg.tools_used:
+            # The baker's words to a connected customer: handled with no text back to her.
+            turns.append({"role": "assistant", "content": f"[Done, no text back: {'; '.join(msg.tools_used)}]"})
     while turns and turns[0]["role"] != "user":
         turns.pop(0)
     return turns

@@ -14,7 +14,7 @@ from juniper.agents import baker as baker_agent
 from juniper.agents import customer as customer_agent
 from juniper.agents.base import AgentUnavailable
 from juniper.config import get_settings
-from juniper.models import ConversationRole, Direction
+from juniper.models import ConversationRole, Direction, Message
 from juniper.models.database import session_scope
 from juniper.services import availability, conversations, handoff, orders
 from juniper.utils.phone import normalize_phone
@@ -34,7 +34,7 @@ def handle_inbound(phone: str, body: str) -> str | None:
 
     with session_scope() as session:
         conv = conversations.get_or_create_conversation(session, phone)
-        conversations.record_inbound(session, phone, body)
+        inbound_id = conversations.record_inbound(session, phone, body).id
         role = conv.role
         if role == ConversationRole.customer:
             orders.get_or_create_customer(session, phone)
@@ -43,6 +43,9 @@ def handle_inbound(phone: str, body: str) -> str | None:
                 if reply:
                     conversations.send_text(session, phone, reply, author="system")
                 return reply
+        elif reply := handoff.handle_baker_text(session, body, actor="baker"):
+            conversations.send_text(session, phone, reply, author="system")
+            return reply
 
     error: Exception | None = None
     try:
@@ -51,6 +54,11 @@ def handle_inbound(phone: str, body: str) -> str | None:
             conv = conversations.get_or_create_conversation(session, phone)
             agent = baker_agent if role == ConversationRole.baker else customer_agent
             result = agent.respond(session, conv)
+            if role == ConversationRole.baker and baker_agent.only_replied_to_customer(result):
+                # Her words went to the customer, so no "Sent" text back. The tool call is kept on her own
+                # message, so the agent knows on later turns that this one was delivered.
+                session.get(Message, inbound_id).tools_used = result.tools_used
+                return None
             if result.text:
                 msg = conversations.send_text(session, phone, result.text, author="agent")
                 msg.tools_used = result.tools_used or None
@@ -90,6 +98,9 @@ def handle_admin(body: str) -> str | None:
     with session_scope() as session:
         conv = conversations.get_or_create_admin_conversation(session)
         conversations.add_message(session, conv, Direction.inbound, body)
+        if reply := handoff.handle_baker_text(session, body, actor="baker"):
+            conversations.add_message(session, conv, Direction.outbound, reply, author="system")
+            return reply
 
     error: Exception | None = None
     try:
