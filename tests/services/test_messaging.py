@@ -1,15 +1,19 @@
 """SMS transport selection and the Twilio transport, with a mocked Twilio client."""
 
+import threading
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 from twilio.base.exceptions import TwilioRestException
 
 from juniper.config import get_secrets, load_secrets
 from juniper.services import messaging
 from juniper.services.messaging import SimulatorSmsTransport, TwilioSmsTransport, build_sms_transport, split_body
+from juniper.web.app import create_app
 
 FROM = "+15550009999"
 
@@ -110,7 +114,10 @@ def test_twilio_splits_long_messages():
     client = MagicMock()
     client.messages.create.return_value = SimpleNamespace(sid="SM123")
     body = " ".join(["sourdough"] * 400)  # about 4000 characters
-    TwilioSmsTransport("ACtest", "token", FROM, client=client).deliver("+15551234567", body)
+    client.messages.return_value.fetch.return_value = SimpleNamespace(status="delivered")
+    transport = TwilioSmsTransport("ACtest", "token", FROM, client=client)
+    transport.deliver("+15551234567", body)
+    finish(transport)
     sent = [c.kwargs["body"] for c in client.messages.create.call_args_list]
     assert len(sent) == 3
     assert all(len(part) <= messaging.TWILIO_MAX_BODY for part in sent)
@@ -129,6 +136,85 @@ def test_twilio_network_errors_are_logged_not_raised(caplog):
     client.messages.create.side_effect = ConnectionError("down")
     TwilioSmsTransport("ACtest", "token", FROM, client=client).deliver("+15551234567", "hello")
     assert "Could not send SMS" in caplog.text
+
+
+class SlowCarrier:
+    """A Twilio client whose texts are only delivered when the test says so."""
+
+    def __init__(self):
+        self.sent = []
+        self.statuses = {}
+        self.checked = threading.Event()  # set each time Juniper asks about a text
+        self.messages = self
+
+    def create(self, to, from_, body):
+        self.sent.append((to, body))
+        sid = f"SM{len(self.sent)}"
+        self.statuses[sid] = "sent"
+        return SimpleNamespace(sid=sid)
+
+    def __call__(self, sid):
+        def fetch():
+            self.checked.set()
+            return SimpleNamespace(status=self.statuses[sid])
+
+        return SimpleNamespace(fetch=fetch)
+
+
+@pytest.fixture
+def carrier(monkeypatch):
+    monkeypatch.setattr(messaging, "STATUS_CHECK_SECONDS", 0.01)
+    return SlowCarrier()
+
+
+def finish(transport, phone="+15551234567"):
+    transport._lines[phone].sender.join(timeout=5)
+    assert not transport._lines[phone].sender.is_alive()
+
+
+@pytest.mark.parametrize("outcome", ["delivered", "undelivered"])
+def test_a_text_waits_for_the_one_before_it(carrier, outcome):
+    transport = TwilioSmsTransport("ACtest", "token", FROM, client=carrier)
+    transport.deliver("+15551234567", "we got your order")
+    transport.deliver("+15551234567", "order confirmed")
+    transport.deliver("+15550000001", "another phone does not wait")
+    assert carrier.checked.wait(5)
+    assert [body for _, body in carrier.sent] == ["we got your order", "another phone does not wait"]
+    carrier.statuses["SM1"] = outcome
+    finish(transport)
+    assert carrier.sent[2:] == [("+15551234567", "order confirmed")]
+
+
+def test_several_waiting_texts_go_in_order(carrier):
+    transport = TwilioSmsTransport("ACtest", "token", FROM, client=carrier)
+    for body in ("one", "two", "three"):
+        transport.deliver("+15551234567", body)
+    carrier.statuses["SM1"] = "delivered"
+    while len(carrier.sent) < 2:
+        time.sleep(0.01)
+    carrier.statuses["SM2"] = "delivered"
+    finish(transport)
+    assert [body for _, body in carrier.sent] == ["one", "two", "three"]
+
+
+def test_a_text_never_reported_delivered_does_not_block_the_next(carrier, monkeypatch, caplog):
+    monkeypatch.setattr(messaging, "MAX_ORDER_WAIT_SECONDS", 0.2)
+    transport = TwilioSmsTransport("ACtest", "token", FROM, client=carrier)
+    transport.deliver("+15551234567", "one")
+    transport.deliver("+15551234567", "two")
+    finish(transport)
+    assert len(carrier.sent) == 2
+    assert "not reported delivered in time" in caplog.text
+
+
+def test_waiting_texts_are_sent_when_the_server_stops(carrier, monkeypatch):
+    transport = TwilioSmsTransport("ACtest", "token", FROM, client=carrier)
+    monkeypatch.setattr(messaging, "_sms", transport)
+    with TestClient(create_app(twilio_secrets())):
+        transport.deliver("+15551234567", "one")
+        transport.deliver("+15551234567", "two")
+        assert len(carrier.sent) == 1
+    assert [body for _, body in carrier.sent] == ["one", "two"]
 
 
 def test_split_body():

@@ -13,6 +13,8 @@ Run it with `juniper serve`.
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, FastAPI, Request, Response
 from sqlalchemy.exc import IntegrityError
@@ -21,7 +23,7 @@ from twilio.request_validator import RequestValidator
 from juniper.config import Secrets, get_secrets
 from juniper.models import InboundSms
 from juniper.models.database import session_scope
-from juniper.services import conversations, orders, router
+from juniper.services import conversations, messaging, orders, router
 from juniper.utils.phone import normalize_phone
 from juniper.web.dashboard import add_dashboard
 
@@ -75,12 +77,18 @@ def _public_url(request: Request, base_url: str) -> str:
     return url
 
 
+@asynccontextmanager
+async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    yield
+    messaging.close()  # a deploy stops this process: send the texts still waiting for an earlier one to arrive
+
+
 def create_app(secrets: Secrets | None = None) -> FastAPI:
     secrets = secrets or get_secrets()
     if not secrets.twilio_auth_token:
         log.warning("TWILIO_AUTH_TOKEN is not set: every webhook request will be rejected")
     validator = RequestValidator(secrets.twilio_auth_token)
-    app = FastAPI(title="Juniper", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Juniper", docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
