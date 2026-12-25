@@ -146,6 +146,7 @@ run them against Postgres.
 
 The demo runs on Streamlit Community Cloud with a Supabase Postgres database; the Twilio webhook runs on
 Render once real texting is on. Steps and the list of secrets are in [docs/deployment.md](docs/deployment.md).
+The move to Railway, with separate dev and production environments, is in [docs/railway.md](docs/railway.md).
 
 ## Roadmap
 

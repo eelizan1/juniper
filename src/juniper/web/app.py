@@ -1,4 +1,4 @@
-"""FastAPI app with the Twilio inbound SMS webhook.
+"""FastAPI app: the Twilio inbound SMS webhook, and the baker dashboard's API (juniper.web.dashboard).
 
 Twilio posts each inbound text to POST /webhooks/twilio/sms as a form. The handler checks the
 X-Twilio-Signature header, drops retries of a MessageSid it has already accepted, and answers
@@ -23,6 +23,7 @@ from juniper.models import InboundSms
 from juniper.models.database import session_scope
 from juniper.services import conversations, orders, router
 from juniper.utils.phone import normalize_phone
+from juniper.web.dashboard import add_dashboard
 
 log = logging.getLogger("juniper.web")
 
@@ -117,4 +118,6 @@ def create_app(secrets: Secrets | None = None) -> FastAPI:
         background.add_task(process_inbound, phone, body)
         return Response(EMPTY_TWIML, media_type="application/xml")
 
+    if secrets.dashboard_enabled:
+        add_dashboard(app, secrets)
     return app

@@ -102,13 +102,15 @@ Environment variables (see `.env.example`):
 | --- | --- |
 | `ANTHROPIC_API_KEY` | Claude API key |
 | `JUNIPER_BAKER_PHONE` | The baker's personal number; texts from it go to the baker agent |
-| `JUNIPER_APP_PASSWORD` | Shared password for the demo UI (not real authentication). Required, 10 characters or more, on a hosted Postgres database |
+| `JUNIPER_APP_PASSWORD` | Shared password for the dashboard and the demo UI. Required, 10 characters or more, on a hosted Postgres database |
 | `DATABASE_URL` | SQLite by default; any SQLAlchemy URL, for example Postgres. `postgres://` and `postgresql://` URLs use psycopg 3 |
 | `JUNIPER_MODEL`, `JUNIPER_EFFORT` | Model and effort for both agents (default `claude-sonnet-5-5`, `medium`) |
 | `JUNIPER_NOW` | Optional start time for the demo clock |
 | `ENABLE_SMS_TWILIO` | `true` sends real texts through Twilio; `false` (default) keeps the simulator |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | Twilio credentials and number, needed only with `ENABLE_SMS_TWILIO=true` |
 | `PUBLIC_BASE_URL` | Public URL of `juniper serve`, used to check Twilio webhook signatures |
+| `ENABLE_DASHBOARD_API` | `true` adds the `/api` routes the React dashboard uses. On by default with SQLite, off on a hosted database |
+| `ENABLE_TEST_TOOLS` | `true` adds the dashboard's text simulator, sample data and clear data. Same defaults; ignored while `ENABLE_SMS_TWILIO` is on |
 | `ENABLE_EMAIL_RESEND` | `true` sends real email through Resend; `false` (default) keeps email in the outbox |
 | `RESEND_API_KEY` | Resend API key, needed only with `ENABLE_EMAIL_RESEND=true` |
 | `EMAIL_FROM` | Sender address; blank uses Resend's test sender `onboarding@resend.dev` |

@@ -164,6 +164,15 @@ class Secrets:
     # Sender address. Resend's test sender works without a domain, but only delivers to the
     # email address the Resend account was created with.
     email_from: str = DEFAULT_EMAIL_FROM
+    # The /api routes for the React dashboard. On for local SQLite, off on a hosted database unless asked for.
+    dashboard_enabled: bool = False
+    # The dashboard's text simulator, sample data and clear data buttons. Same defaults.
+    test_tools_enabled: bool = False
+
+    @property
+    def test_tools_allowed(self) -> bool:
+        """Never next to real texting: they would text real people and could delete real orders."""
+        return self.test_tools_enabled and not self.twilio_sms_enabled
 
     @property
     def hosted(self) -> bool:
@@ -308,10 +317,12 @@ def _env_flag(name: str, default: bool = False) -> bool:
 
 def load_secrets() -> Secrets:
     twilio_number = _env("TWILIO_PHONE_NUMBER", "")
+    database_url = _env("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}")
+    local = database_url.startswith("sqlite")
     return Secrets(
         baker_phone=normalize_phone(_env("JUNIPER_BAKER_PHONE", "+15550000001")),
         app_password=_env("JUNIPER_APP_PASSWORD", DEFAULT_APP_PASSWORD),
-        database_url=_env("DATABASE_URL", f"sqlite:///{ROOT / 'juniper.db'}"),
+        database_url=database_url,
         model=_env("JUNIPER_MODEL", "claude-sonnet-5-5"),
         effort=_env("JUNIPER_EFFORT", "medium"),
         twilio_sms_enabled=_env_flag("ENABLE_SMS_TWILIO"),
@@ -322,6 +333,8 @@ def load_secrets() -> Secrets:
         resend_email_enabled=_env_flag("ENABLE_EMAIL_RESEND"),
         resend_api_key=_env("RESEND_API_KEY", ""),
         email_from=_env("EMAIL_FROM", DEFAULT_EMAIL_FROM),
+        dashboard_enabled=_env_flag("ENABLE_DASHBOARD_API", default=local),
+        test_tools_enabled=_env_flag("ENABLE_TEST_TOOLS", default=local),
     )
 
 
