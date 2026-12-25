@@ -55,11 +55,20 @@ jobs:
       - name: Test
         run: pytest
 
+  docker:
+    # The image Railway builds: it has to start and answer the health check.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t juniper-api .
+      - run: docker run -d --name api -p 8000:8000 -e DATABASE_URL=sqlite:////tmp/juniper.db juniper-api
+      - run: curl --fail --silent --retry 15 --retry-delay 1 --retry-all-errors http://localhost:8000/healthz
+
   promote:
     # Streamlit Cloud and Render deploy from the deploy branch. It only moves to main once
     # every test job above has passed, so a red build never reaches the hosted demo.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, test-postgres]
+    needs: [test, test-postgres, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
