@@ -5,6 +5,7 @@ juniper init-db    Create the database tables
 juniper seed       Load sample customers and orders
 juniper reset-db   Delete all data and recreate the tables
 juniper reset-availability  Replace the baker's pickup hour changes with config.yaml's values
+juniper copy-data  Replace one database's data with another's, to move hosts (asks for both addresses)
 juniper chat PHONE Text Juniper from the terminal as PHONE (the baker's number or a customer's)
 juniper serve      Start the web server: the Twilio SMS webhook and the dashboard API
 """
@@ -70,6 +71,43 @@ def _reset_availability(args: argparse.Namespace) -> int:
     return 0
 
 
+def _copy_data(_: argparse.Namespace) -> int:
+    from getpass import getpass
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from juniper.services.copy_data import CopyError, copy_data, host
+
+    # Typed in, not arguments, so the passwords stay off the screen and out of the shell history.
+    source = getpass("Database address to copy FROM (hidden): ").strip()
+    target = getpass("Database address to copy TO (hidden): ").strip()
+    if not source or not target:
+        print("Both addresses are needed. Nothing was copied.")
+        return 1
+
+    def confirm(found: dict[str, int], existing: dict[str, int]) -> bool:
+        print(f"\nFrom: {host(source)}\nTo:   {host(target)}\n")
+        print(f"{'':16}{'copying':>10}{'deleting':>10}")
+        for name, count in found.items():
+            print(f"{name:16}{count:>10}{existing[name]:>10}")
+        return input(f"\nThis deletes everything on {host(target)} first. Type 'copy' to go on: ").strip() == "copy"
+
+    try:
+        copied = copy_data(source, target, confirm)
+    except CopyError as exc:
+        print(exc)
+        return 1
+    except (SQLAlchemyError, ValueError) as exc:
+        # The first line only: the rest can hold customers' rows.
+        print(f"Database error, nothing was copied: {str(exc).splitlines()[0]}")
+        return 1
+    if copied is None:
+        print("Cancelled. Nothing was changed.")
+        return 1
+    print(f"Copied and checked {copied['customers']} customers, {copied['orders']} orders, {copied['messages']} texts.")
+    return 0
+
+
 def _chat(args: argparse.Namespace) -> int:
     from juniper.services.router import handle_inbound
 
@@ -128,6 +166,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reset_av.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
     reset_av.set_defaults(func=_reset_availability)
+
+    sub.add_parser("copy-data", help="Replace one database's data with another's (asks for both)").set_defaults(
+        func=_copy_data
+    )
 
     chat = sub.add_parser("chat", help="Text Juniper from the terminal")
     chat.add_argument("phone", help="Sender phone number")

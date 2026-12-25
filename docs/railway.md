@@ -94,15 +94,30 @@ updates them too.
 
 ## 5. Move the live service
 
-Do this together and at a quiet time. Render, Streamlit and Supabase stay as they are, so going back means pointing
-Twilio at Render again.
+Render, Streamlit and Supabase stay as they are until this has run well for a while.
 
-1. Copy the real orders from Supabase into the `production` database, and compare the counts.
-2. Generate a domain for `juniper-api` with port 8000. Add the Twilio values,
-   `PUBLIC_BASE_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}` and `ENABLE_SMS_TWILIO=true`, then the Resend values and
-   `ENABLE_EMAIL_RESEND=true`.
-3. `/healthz` on that domain should say `"sms": "twilio"`.
-4. In the Twilio Messaging Service, change the webhook to `https://THAT-DOMAIN/webhooks/twilio/sms` and send a text.
+Prepare, at any time. Nothing changes for customers yet:
+
+1. Set `ENABLE_TEST_TOOLS=false` on `juniper-api` in `production`, and use passwords nobody else has seen.
+2. Generate a domain for `juniper-api` with port 8000.
+3. Copy these from Render's Environment page to `juniper-api`: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
+   `TWILIO_PHONE_NUMBER`, `JUNIPER_BAKER_PHONE`, `ENABLE_EMAIL_RESEND`, `RESEND_API_KEY`, `EMAIL_FROM`. Then set
+   `PUBLIC_BASE_URL=https://THAT-DOMAIN` with no slash at the end, and `ENABLE_SMS_TWILIO=true`.
+4. `/healthz` on that domain should say `"sms":"twilio"`.
+
+Move, in one sitting at a quiet time. A text that arrives between steps 1 and 2 stays in the old database only:
+
+1. On your computer run `juniper copy-data`. Copy from Supabase's session pooler address to `DATABASE_PUBLIC_URL` of
+   Railway's `production` Postgres. It shows the row counts, replaces what is in the Railway database, and checks every
+   row before saving. It only reads from Supabase.
+2. Straight away, change the Twilio Messaging Service's incoming webhook to
+   `https://THAT-DOMAIN/webhooks/twilio/sms`, HTTP POST.
+3. Text the number. The reply should come back, and the text should show in the Railway dashboard.
+
+From here on do not use the Streamlit app: it shows the old database and can still text customers. Do not run
+`copy-data` again either, because it would delete what has arrived since.
+
+To go back, point the webhook at Render again. Orders taken on Railway in the meantime are not in Supabase.
 
 ## 6. Remove Streamlit, Render and Supabase
 
