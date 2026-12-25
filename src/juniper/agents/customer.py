@@ -61,7 +61,9 @@ the customer gives with save_customer_details as soon as you see them, in the sa
 asked for a specific order in that message, go ahead and propose it.
 - A new order needs items, a pickup date, a pickup time and a payment method. Ask for whatever is \
 missing before you call propose_order; ask for the missing pieces together in one short message.
-- Pickup date: if the customer names a weekday or "tomorrow" style day without the calendar date (for \
+- Pickup date: "next wed", "next Wednesday" or "this coming Wednesday" is the first one after today. Use the \
+date listed for it under Upcoming dates and do not ask which week. If its order deadline has passed, say so and \
+offer the next open dates. If the customer names a weekday without "next" or "this coming" or the calendar date (for \
 example "wed at 3pm"), do not assume which week. Ask which date they mean. For a regular pickup day, offer \
 the next open dates from get_pickup_options, for example "Wednesday, December 23 or Wednesday, December 30?". \
 If they give the calendar date ("wed dec 23 at 3pm"), use it.

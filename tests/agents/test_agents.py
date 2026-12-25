@@ -12,6 +12,8 @@ from juniper.config import get_secrets
 from juniper.models import Conversation, Order
 from juniper.models import database as db
 from juniper.services import router
+from juniper.utils import clock
+from tests.conftest import local
 
 PHONE = "+15557770001"
 
@@ -872,3 +874,19 @@ def test_limited_time_item_leaves_the_menu_when_it_can_no_longer_be_ordered(sett
     after = welcome_text(settings, "Ana", local(2026, 12, 28, 17, 0))
     assert "Pumpkin" not in after
     assert "- Plain Sourdough Loaf $12.00" in after
+
+
+@pytest.mark.parametrize(
+    ("today", "wednesday"),
+    [
+        ((2026, 12, 25), "2026-12-30"),  # Friday
+        ((2026, 12, 29), "2026-12-30"),  # the day before
+        ((2026, 12, 30), "2027-01-06"),  # on a Wednesday, next is a week away
+    ],
+)
+def test_next_wednesday_is_the_first_one_after_today(settings, today, wednesday):
+    clock.set_now(local(*today, 9, 0))
+    line = base.date_context(settings).splitlines()[-1]
+    assert line.startswith('"Next"')
+    assert f"Wednesday {wednesday}" in line
+    assert line.count("Wednesday") == 1

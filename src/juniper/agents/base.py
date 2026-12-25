@@ -149,7 +149,14 @@ def date_context(settings: Settings) -> str:
         else:
             tag = "no pickup"
         lines.append(f"- {day.isoformat()} {day.strftime('%A')} ({tag})")
+    lines.append(next_weekdays(today))
     return "\n".join(lines)
+
+
+def next_weekdays(today: date) -> str:
+    """What "next Wednesday" means: the first one after today, never the one a week later."""
+    days = [today + timedelta(days=n) for n in range(1, 8)]
+    return '"Next" or "this coming" with a weekday means: ' + ", ".join(f"{d:%A} {d.isoformat()}" for d in days) + "."
 
 
 def parse_date(value: str) -> date:
