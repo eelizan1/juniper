@@ -82,7 +82,7 @@ As a new customer:
 3. Pick a date and reply "yes" to the summary. The confirmation text appears in the chat, the baker's
    order email appears under "Emails sent", and the baker gets a text.
 4. Ask for a chilli oil loaf without a heat level. Juniper asks for Mild, Medium or Hot.
-5. Text "change my order to 3 loaves" or "cancel my order".
+5. Text "change my order to 3 loaves" or "cancel my order". Text only "cancel" and Juniper asks if you mean an order or the texts.
 6. Ask to speak with Jenna. Juniper offers "Reply HANDOFF to speak with Jenna". Reply HANDOFF, then pick "Baker" and answer yes to "Accept handoff?". Both sides are
    connected; the baker's texts reach the customer signed "- Jenna". Text "end handshake" to
    give the chat back to Juniper.

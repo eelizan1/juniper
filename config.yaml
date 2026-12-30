@@ -13,6 +13,18 @@ business:
   # Added once, to the end of the first reply a new customer gets. The wording comes from the Twilio (A2P)
   # campaign registration, so keep the two the same.
   sms_opt_in_notice: "Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."
+  # Copies of the replies set in Twilio (Messaging Service, Opt-Out Management). Twilio sends the real ones;
+  # these only show in the simulator, so changing them here changes nothing for customers.
+  twilio_replies:
+    stop: >-
+      You have successfully been unsubscribed. You will not receive any more messages from this number.
+      Reply START to resubscribe.
+    start: >-
+      You have successfully been re-subscribed to messages from this number. Reply HELP for help.
+      Reply STOP to unsubscribe. Msg&Data Rates May Apply.
+    help: >-
+      Jenna's Sourdough order texts. Help: junipersourdough@gmail.com. Reply STOP to unsubscribe.
+      Msg&Data Rates May Apply.
   # The baker's first name. It signs her replies to customers ("- Jenna") and is how Juniper refers to her.
   baker_name: Jenna
   # Sent instead of an AI answer when a customer's text is not about bread or orders.
