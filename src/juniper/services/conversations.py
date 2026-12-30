@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from juniper.config import get_secrets
 from juniper.models import Conversation, ConversationRole, Direction, Message
-from juniper.services import messaging
+from juniper.services import activity, messaging
 from juniper.utils.phone import normalize_phone
 
 # The Admin assistant's conversation is keyed by this instead of a phone number. normalize_phone
@@ -70,7 +70,8 @@ def send_text(session: Session, phone: str, body: str, author: str) -> Message:
     """Record an outbound text and hand it to the SMS transport."""
     conv = get_or_create_conversation(session, phone)
     msg = add_message(session, conv, Direction.outbound, body, author)
-    messaging.sms().deliver(conv.phone, body)
+    messaging.deliver_text(conv.phone, body, str(msg.id))
+    activity.text_sent(conv.phone, str(msg.id))
     return msg
 
 

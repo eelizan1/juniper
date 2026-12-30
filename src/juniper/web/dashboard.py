@@ -13,7 +13,7 @@ from __future__ import annotations
 import hmac
 import logging
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -37,10 +37,14 @@ from juniper.models import (
     Order,
     OrderItem,
     OrderStatus,
+    Problem,
+    TextDelivery,
+    Turn,
 )
 from juniper.models.database import session_scope
 from juniper.services import availability, conversations, orders, router, seed
 from juniper.services.rules import RuleError
+from juniper.utils import clock
 from juniper.utils.phone import normalize_phone
 from juniper.web import auth
 
@@ -54,6 +58,10 @@ MAX_NOTE_LENGTH = 300
 # The newest rows sent to the dashboard. Far above what the bakery has; keeps a page load bounded.
 MAX_ORDERS = 5000
 MAX_TEXTS = 5000
+MAX_TURNS = 100
+MAX_PROBLEMS = 100
+PROBLEM_DAYS = 30
+COST_WEEKS = 8
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TEXT_LENGTH)]
 
@@ -203,6 +211,86 @@ def dashboard_data(session: Session, secrets: Secrets) -> dict:
     }
 
 
+def activity_data(session: Session, secrets: Secrets) -> dict:
+    """What went wrong lately, what Juniper did with each text, and what the AI cost by week."""
+
+    def shown(phone: str | None) -> str | None:
+        return BAKER if phone == secrets.baker_phone else phone
+
+    now = clock.now()
+    problems = session.scalars(
+        select(Problem)
+        .where(Problem.last_at >= now - timedelta(days=PROBLEM_DAYS))
+        .order_by(Problem.last_at.desc())
+        .limit(MAX_PROBLEMS)
+    ).all()
+    turns = session.scalars(select(Turn).order_by(Turn.received_at.desc()).limit(MAX_TURNS)).all()
+    ids = [i for t in turns for i in t.message_ids or []]
+    deliveries: dict[str, list[TextDelivery]] = {}
+    for row in session.scalars(select(TextDelivery).where(TextDelivery.message_id.in_(ids))):
+        deliveries.setdefault(row.message_id, []).append(row)
+    return {
+        "problems": [
+            {
+                "id": str(p.id),
+                "kind": p.kind,
+                "phone": shown(p.phone),
+                "summary": p.summary,
+                "detail": p.detail,
+                "count": p.count,
+                "first_at": _iso(p.first_at),
+                "last_at": _iso(p.last_at),
+            }
+            for p in problems
+        ],
+        "turns": [
+            {
+                "id": str(t.id),
+                "phone": shown(t.phone),
+                "status": t.status,
+                "body": t.body,
+                "reply": t.reply,
+                "note": t.note,
+                "steps": t.steps or [],
+                "model": t.model,
+                "input_tokens": t.input_tokens,
+                "output_tokens": t.output_tokens,
+                "cost": float(t.cost) if t.cost is not None else None,
+                "received_at": _iso(t.received_at),
+                "finished_at": _iso(t.finished_at),
+                "deliveries": [
+                    {"phone": shown(d.phone), "status": d.status, "error": d.error}
+                    for i in t.message_ids or []
+                    for d in deliveries.get(i, [])
+                ],
+            }
+            for t in turns
+        ],
+        "weeks": _weekly_costs(session, now),
+    }
+
+
+def _weekly_costs(session: Session, now: datetime) -> list[dict]:
+    """One entry for each of the last weeks, Monday to Sunday in the bakery's time zone, oldest first."""
+    zone = get_settings().timezone
+    today = now.astimezone(zone).date()
+    this_week = today - timedelta(days=today.weekday())
+    weeks = {
+        this_week - timedelta(weeks=n): {"texts": 0, "cost": Decimal(0), "unpriced": 0}
+        for n in reversed(range(COST_WEEKS))
+    }
+    since = datetime.combine(min(weeks), time(), tzinfo=zone)
+    for received_at, cost in session.execute(select(Turn.received_at, Turn.cost).where(Turn.received_at >= since)):
+        day = received_at.astimezone(zone).date()
+        week = weeks.get(day - timedelta(days=day.weekday()))
+        if week is None:
+            continue
+        week["texts"] += 1
+        week["cost"] += cost or 0
+        week["unpriced"] += cost is None
+    return [{**week, "week": day.isoformat(), "cost": float(week["cost"])} for day, week in weeks.items()]
+
+
 # ---------------------------------------------------------------- changes
 
 
@@ -245,7 +333,8 @@ def sample_missing(session: Session) -> bool:
 
 def clear_data(session: Session) -> None:
     """Delete every order, customer, text and log entry, and the closed dates. Weekly hours and notice stay."""
-    for table in (AuditLog, EmailOutbox, OrderItem, Order, Customer, Message, Conversation, InboundSms):
+    log_tables = (AuditLog, EmailOutbox, Turn, TextDelivery, Problem)
+    for table in (*log_tables, OrderItem, Order, Customer, Message, Conversation, InboundSms):
         session.execute(delete(table))
     availability.save(session, replace(availability.load(session), closed_dates={}), ACTOR)
 
@@ -334,6 +423,11 @@ def add_dashboard(app: FastAPI, secrets: Secrets) -> None:
     def dashboard() -> dict:
         with session_scope() as session:
             return dashboard_data(session, secrets)
+
+    @private.get("/activity")
+    def activity() -> dict:
+        with session_scope() as session:
+            return activity_data(session, secrets)
 
     @private.post("/orders/{ref}/action")
     def order_action(ref: str, body: OrderActionBody) -> dict:

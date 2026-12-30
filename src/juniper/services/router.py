@@ -9,6 +9,7 @@ conversation, whose replies are stored but never texted.
 from __future__ import annotations
 
 import logging
+from uuid import UUID
 
 from juniper.agents import baker as baker_agent
 from juniper.agents import customer as customer_agent
@@ -16,7 +17,7 @@ from juniper.agents.base import AgentUnavailable
 from juniper.config import get_settings
 from juniper.models import ConversationRole, Direction, Message
 from juniper.models.database import session_scope
-from juniper.services import availability, conversations, handoff, keywords, orders
+from juniper.services import activity, availability, conversations, handoff, keywords, orders
 from juniper.utils.phone import normalize_phone
 
 log = logging.getLogger("juniper.router")
@@ -30,11 +31,21 @@ def with_opt_in_notice(text: str) -> str:
     return f"{text}\n\n{get_settings().sms_opt_in_notice}"
 
 
-def handle_inbound(phone: str, body: str) -> str | None:
-    """Store an inbound text, run the right agent and send its reply. Returns the reply text."""
+def handle_inbound(phone: str, body: str, turn_id: UUID | None = None) -> str | None:
+    """Store an inbound text, run the right agent and send its reply. Returns the reply text.
+
+    turn_id is the turns row the webhook already made for this text. Without one, it is made here.
+    """
     phone = normalize_phone(phone)
     body = (body or "").strip()
+    with activity.turn(phone, body, turn_id) as trace:
+        trace.reply = _handle_inbound(phone, body, trace)
+        return trace.reply
+
+
+def _handle_inbound(phone: str, body: str, trace: activity.Trace) -> str | None:
     if not body:
+        trace.note = "There were no words in it. It may have been a photo."
         return None
 
     # The Twilio webhook keeps these words away from here, so this is the simulator: show Twilio's reply.
@@ -42,6 +53,7 @@ def handle_inbound(phone: str, body: str) -> str | None:
     if keyword and conversations.role_for_phone(phone) == ConversationRole.customer:
         with session_scope() as session:
             keywords.record(session, phone, body, keyword)
+            trace.note = "Twilio answers this word itself."
             reply = keywords.twilio_reply(keyword)
             if reply:
                 conversations.send_text(session, phone, reply, author="system")
@@ -60,6 +72,8 @@ def handle_inbound(phone: str, body: str) -> str | None:
                 if reply:
                     reply = with_opt_in_notice(reply) if first_contact else reply
                     conversations.send_text(session, phone, reply, author="system")
+                else:
+                    trace.note = "Passed on to the baker, who is in this chat."
                 return reply
             if reply := keywords.handle_customer_text(session, conv, body):
                 reply = with_opt_in_notice(reply) if first_contact else reply
@@ -80,8 +94,13 @@ def handle_inbound(phone: str, body: str) -> str | None:
                 # Her words went to the customer, so no "Sent" text back. The tool call is kept on her own
                 # message, so the agent knows on later turns that this one was delivered.
                 session.get(Message, inbound_id).tools_used = result.tools_used
+                trace.note = "Passed on to the customer."
                 return None
             if not result.text:
+                if trace.texted(phone):
+                    trace.note = "The automatic order text was the answer."
+                else:
+                    trace.unanswered("The agent finished without writing a reply.")
                 return None
             reply = with_opt_in_notice(result.text) if first_contact else result.text
             msg = conversations.send_text(session, phone, reply, author="agent")
@@ -93,6 +112,7 @@ def handle_inbound(phone: str, body: str) -> str | None:
         log.exception("Agent turn failed")
         error = exc
 
+    trace.failed(error)
     with session_scope() as session:
         if role == ConversationRole.baker:
             reply = BAKER_FALLBACK.format(error=error)
@@ -119,7 +139,12 @@ def handle_admin(body: str) -> str | None:
     body = (body or "").strip()
     if not body:
         return None
+    with activity.turn(conversations.ADMIN_KEY, body) as trace:
+        trace.reply = _handle_admin(body, trace)
+        return trace.reply
 
+
+def _handle_admin(body: str, trace: activity.Trace) -> str | None:
     with session_scope() as session:
         conv = conversations.get_or_create_admin_conversation(session)
         conversations.add_message(session, conv, Direction.inbound, body)
@@ -143,6 +168,7 @@ def handle_admin(body: str) -> str | None:
         log.exception("Admin assistant turn failed")
         error = exc
 
+    trace.failed(error)
     with session_scope() as session:
         conv = conversations.get_or_create_admin_conversation(session)
         reply = BAKER_FALLBACK.format(error=error)

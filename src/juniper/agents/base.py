@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -18,7 +19,7 @@ import anthropic
 
 from juniper.config import Settings, get_secrets
 from juniper.models import Direction, Message
-from juniper.services import rules
+from juniper.services import activity, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
 
@@ -187,6 +188,7 @@ def run_agent(system: str, messages: list[dict], tools: list[Tool]) -> AgentRepl
     used: list[str] = []
 
     for _ in range(MAX_TOOL_ROUNDS):
+        started = time.monotonic()
         try:
             response = client().beta.messages.create(
                 model=secrets.model,
@@ -201,6 +203,8 @@ def run_agent(system: str, messages: list[dict], tools: list[Tool]) -> AgentRepl
         except anthropic.APIError as exc:
             log.exception("Claude API error")
             raise AgentUnavailable(f"Claude API error: {exc}") from exc
+
+        activity.model_called(response, time.monotonic() - started)
 
         if response.stop_reason == "refusal":
             raise AgentUnavailable("The model declined to answer.")
@@ -218,6 +222,7 @@ def run_agent(system: str, messages: list[dict], tools: list[Tool]) -> AgentRepl
             if block.type != "tool_use":
                 continue
             tool = by_name.get(block.name)
+            started = time.monotonic()
             try:
                 if tool is None:
                     raise RuleError(f"Unknown tool {block.name}.")
@@ -237,6 +242,12 @@ def run_agent(system: str, messages: list[dict], tools: list[Tool]) -> AgentRepl
                     }
                 )
             used.append(describe_call(block.name, block.input) + (" failed" if results[-1].get("is_error") else ""))
+            activity.tool_called(
+                describe_call(block.name, block.input),
+                results[-1]["content"],
+                time.monotonic() - started,
+                failed=bool(results[-1].get("is_error")),
+            )
             log.info("tool %s(%s) -> %s", block.name, block.input, results[-1]["content"][:300])
         messages.append({"role": "user", "content": results})
 

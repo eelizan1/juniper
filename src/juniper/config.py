@@ -168,6 +168,8 @@ class Secrets:
     # Sender address. Resend's test sender works without a domain, but only delivers to the
     # email address the Resend account was created with.
     email_from: str = DEFAULT_EMAIL_FROM
+    # Where alerts about failures go. Blank means baker_email in config.yaml.
+    alert_email: str = ""
     # The /api routes for the React dashboard. On for local SQLite, off on a hosted database unless asked for.
     dashboard_enabled: bool = False
     # The dashboard's text simulator, sample data and clear data buttons. Same defaults.
@@ -346,6 +348,7 @@ def load_secrets() -> Secrets:
         resend_email_enabled=_env_flag("ENABLE_EMAIL_RESEND"),
         resend_api_key=_env("RESEND_API_KEY", ""),
         email_from=_env("EMAIL_FROM", DEFAULT_EMAIL_FROM),
+        alert_email=_env("JUNIPER_ALERT_EMAIL", ""),
         dashboard_enabled=_env_flag("ENABLE_DASHBOARD_API", default=local),
         test_tools_enabled=_env_flag("ENABLE_TEST_TOOLS", default=local),
         clear_data_enabled=_env_flag("ENABLE_CLEAR_DATA"),

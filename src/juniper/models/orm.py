@@ -239,6 +239,59 @@ class InboundSms(Base):
     received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
 
 
+class Turn(Base):
+    """One incoming text and what Juniper did with it, kept even when the server stops halfway."""
+
+    __tablename__ = "turns"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    phone: Mapped[str] = mapped_column(String(32), index=True)
+    body: Mapped[str] = mapped_column(Text)
+    # received (still working), answered, no_reply (none was needed), failed (the sender got an apology), unanswered.
+    status: Mapped[str] = mapped_column(String(20), default="received", index=True)
+    reply: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)  # why there was no reply, or what went wrong
+    steps: Mapped[list | None] = mapped_column(JsonType)  # calls to the model and tools, in order
+    message_ids: Mapped[list | None] = mapped_column(JsonType)  # every text sent on the way, to anyone
+    model: Mapped[str | None] = mapped_column(String(64))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))  # US dollars; null when a price is not known
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class TextDelivery(Base):
+    """One text handed to Twilio and what became of it. A long text is several of these."""
+
+    __tablename__ = "text_deliveries"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    message_id: Mapped[str | None] = mapped_column(String(36), index=True)  # the messages row
+    phone: Mapped[str] = mapped_column(String(32))
+    sid: Mapped[str | None] = mapped_column(String(64))  # null when Twilio did not take it
+    status: Mapped[str] = mapped_column(String(20))  # Twilio's word for it, or refused
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    next_check_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)  # null: nothing left to ask
+
+
+class Problem(Base):
+    """Something that went wrong and a person should know about. Repeats within the hour are counted on one row."""
+
+    __tablename__ = "problems"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(String(20), index=True)
+    phone: Mapped[str | None] = mapped_column(String(32))
+    summary: Mapped[str] = mapped_column(Text)
+    detail: Mapped[str | None] = mapped_column(Text)
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    first_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    last_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now, index=True)
+    emailed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class AvailabilitySetting(Base):
     """The live pickup hours, closed dates and order notice: one row, seeded from config.yaml.
 

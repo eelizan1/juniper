@@ -103,6 +103,7 @@ Twilio at Render again.
    `ENABLE_EMAIL_RESEND=true`.
 3. `/healthz` on that domain should say `"sms": "twilio"`.
 4. In the Twilio Messaging Service, change the webhook to `https://THAT-DOMAIN/webhooks/twilio/sms` and send a text.
+5. Set up the alerts and the outside uptime check in docs/monitoring.md.
 
 ## 6. Remove Streamlit, Render and Supabase
 

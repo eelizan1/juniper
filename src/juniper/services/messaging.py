@@ -64,18 +64,49 @@ def split_body(body: str, limit: int = TWILIO_MAX_BODY) -> list[str]:
     return parts
 
 
+@dataclass(frozen=True)
+class SendOutcome:
+    """What happened when a text was handed to Twilio. juniper.services.monitor stores these."""
+
+    phone: str
+    message_id: str | None
+    sid: str | None = None  # None: Twilio did not take it, and error says why
+    error: str | None = None
+
+
+# Kept in memory first, because texts are sent while the caller's database transaction is still open.
+outcomes: deque[SendOutcome] = deque(maxlen=1000)
+
+# What the common Twilio errors mean. https://www.twilio.com/docs/api/errors
+ERROR_MEANINGS = {
+    21610: "this phone opted out by texting STOP",
+    30003: "the phone is off or out of reach",
+    30004: "the phone or its carrier blocks these texts",
+    30005: "the number is not in use",
+    30006: "the number is a landline or cannot get texts",
+    30007: "the carrier filtered it as spam",
+    30034: "the sending number is not registered with the carriers",
+}
+
+
+def describe_error(code: int | None, message: str | None = None) -> str:
+    meaning = ERROR_MEANINGS.get(code) or message or "no reason given"
+    return f"{meaning} (Twilio error {code})" if code else meaning
+
+
 # A text goes to a phone only once the one before it has arrived, because carriers can deliver texts sent close
 # together in the wrong order. Not every carrier reports arrival, so the wait has a limit.
 MAX_ORDER_WAIT_SECONDS = 60
 STATUS_CHECK_SECONDS = 1
 FINISHED_STATUSES = {"delivered", "read", "undelivered", "failed", "canceled"}
+FAILED_STATUSES = {"undelivered", "failed", "canceled"}
 
 
 @dataclass
 class _Line:
     """The texts to one phone: those waiting to go, and the last one sent."""
 
-    waiting: deque[str] = field(default_factory=deque)
+    waiting: deque[tuple[str, str | None]] = field(default_factory=deque)
     busy: bool = False  # a thread is sending, and will also send whatever is added to waiting
     last_sid: str | None = None
     last_sent: float = 0.0
@@ -103,16 +134,16 @@ class TwilioSmsTransport:
         self._lock = threading.Lock()
         self._closing = threading.Event()
 
-    def deliver(self, to_phone: str, body: str) -> None:
+    def deliver(self, to_phone: str, body: str, message_id: str | None = None) -> None:
         with self._lock:
             line = self._lines.setdefault(to_phone, _Line())
-            line.waiting.extend(split_body(body))
+            line.waiting.extend((part, message_id) for part in split_body(body))
             if line.busy or not line.waiting:
                 return
             line.busy = True
             first = None if self._in_flight(line) else line.waiting.popleft()
         if first is not None:
-            self._send(line, to_phone, first)
+            self._send(line, to_phone, *first)
             with self._lock:
                 if not line.waiting:
                     line.busy = False
@@ -138,7 +169,7 @@ class TwilioSmsTransport:
                     return
                 part = line.waiting.popleft()
             self._wait_for_last(line, to_phone)
-            self._send(line, to_phone, part)
+            self._send(line, to_phone, *part)
 
     def _wait_for_last(self, line: _Line, to_phone: str) -> None:
         """Return once the last text to this phone arrived or failed, or has had long enough."""
@@ -152,7 +183,13 @@ class TwilioSmsTransport:
         if line.last_sid and not self._closing.is_set():
             log.warning("SMS %s to %s not reported delivered in time, sending the next one", line.last_sid, to_phone)
 
-    def _send(self, line: _Line, to_phone: str, part: str) -> None:
+    def status(self, sid: str) -> tuple[str, str | None]:
+        """Twilio's current status of a text, and what went wrong if it did not arrive."""
+        message = self.client.messages(sid).fetch()
+        failed = message.status in FAILED_STATUSES
+        return message.status, describe_error(message.error_code, message.error_message) if failed else None
+
+    def _send(self, line: _Line, to_phone: str, part: str, message_id: str | None) -> None:
         from twilio.base.exceptions import TwilioRestException
 
         line.last_sid = None  # a text that fails to send holds nothing up
@@ -160,11 +197,14 @@ class TwilioSmsTransport:
             message = self.client.messages.create(to=to_phone, from_=self.from_number, body=part)
         except TwilioRestException as exc:
             log.error("Twilio refused SMS to %s: status %s, code %s: %s", to_phone, exc.status, exc.code, exc.msg)
+            outcomes.append(SendOutcome(to_phone, message_id, error=describe_error(exc.code, exc.msg)))
             return
-        except Exception:
+        except Exception as exc:
             log.exception("Could not send SMS to %s through Twilio", to_phone)
+            outcomes.append(SendOutcome(to_phone, message_id, error=f"Twilio could not be reached: {exc}"))
             return
         line.last_sid, line.last_sent = message.sid, time.monotonic()
+        outcomes.append(SendOutcome(to_phone, message_id, sid=message.sid))
         log.info("SMS to %s sent through Twilio, sid %s", to_phone, message.sid)
 
 
@@ -245,6 +285,15 @@ def sms() -> SmsTransport:
 
         _sms = build_sms_transport(get_secrets())
     return _sms
+
+
+def deliver_text(to_phone: str, body: str, message_id: str) -> None:
+    """Send a recorded text. With Twilio, its delivery is followed under this messages row."""
+    transport = sms()
+    if isinstance(transport, TwilioSmsTransport):
+        transport.deliver(to_phone, body, message_id)
+    else:
+        transport.deliver(to_phone, body)
 
 
 def close() -> None:
