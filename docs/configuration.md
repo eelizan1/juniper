@@ -116,6 +116,7 @@ Environment variables (see `.env.example`):
 | `ENABLE_EMAIL_RESEND` | `true` sends real email through Resend; `false` (default) keeps email in the outbox |
 | `RESEND_API_KEY` | Resend API key, needed only with `ENABLE_EMAIL_RESEND=true` |
 | `EMAIL_FROM` | Sender address; blank uses Resend's test sender `onboarding@resend.dev` |
+| `JUNIPER_ALERT_EMAIL` | Who gets alerts about failures ([monitoring.md](monitoring.md)); blank uses `baker_email` in config.yaml |
 
 Setting up real SMS (Twilio account, number, A2P 10DLC registration, ngrok and hosting) is
 covered in [twilio.md](twilio.md). Real email through Resend is covered in [resend.md](resend.md).

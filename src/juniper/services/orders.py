@@ -26,7 +26,7 @@ from juniper.models import (
     OrderStatus,
     PaymentStatus,
 )
-from juniper.services import conversations, messaging, rules
+from juniper.services import activity, conversations, messaging, rules
 from juniper.services.rules import RuleError
 from juniper.utils import clock, formatting
 from juniper.utils.phone import normalize_phone
@@ -949,6 +949,8 @@ def send_email(session: Session, to: str, subject: str, body: str, order: Order 
     except Exception as exc:  # keep the order even if email fails
         row.status = "failed"
         audit(session, "system", "email_failed", order, to=to, error=str(exc))
+        about = f"The email about order {order.ref}" if order else "An email"
+        activity.add_problem(session, "email", f"{about} could not be sent.", detail=activity.describe(exc))
 
 
 def alert_baker(session: Session, text: str) -> None:
