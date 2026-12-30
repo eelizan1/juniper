@@ -105,7 +105,7 @@ def test_agent_failure_alerts_the_baker_without_a_handoff(fresh_db, monkeypatch,
     monkeypatch.setattr(base, "run_agent", lambda *a, **k: boom())
     monkeypatch.setattr("juniper.agents.customer.run_agent", lambda *a, **k: boom())
     reply = router.handle_inbound(PHONE, "hello?")
-    assert reply == router.CUSTOMER_FALLBACK.format(baker=settings.baker_label)
+    assert reply == router.with_opt_in_notice(router.CUSTOMER_FALLBACK.format(baker=settings.baker_label))
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == PHONE))
         assert conv.handoff is False
@@ -215,7 +215,40 @@ NEW = "+15557770002"
 def test_new_customer_first_text_gets_the_greeting(fresh_db, monkeypatch, settings):
     use(monkeypatch, [[text("Hey there! What can I get you?")]])
     reply = router.handle_inbound(NEW, "hi, do you have bread this week?")
-    assert reply == settings.greeting
+    assert reply == router.with_opt_in_notice(settings.greeting)
+
+
+def test_opt_in_notice_ends_the_first_reply_only(fresh_db, monkeypatch, settings):
+    from juniper.services import messaging
+
+    notice = "Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."
+    sms = RecordingSms()
+    messaging.set_transports(sms=sms)
+    use(monkeypatch, [[text("Hi!")]])
+    first = router.handle_inbound(NEW, "hi")
+    assert first == f"{settings.greeting}\n\n{notice}"
+    use(monkeypatch, [[text("Sure.")]])
+    second = router.handle_inbound(NEW, "what do you have?")
+    assert "STOP" not in second
+    assert sms.sent == [(NEW, first), (NEW, second)]
+
+
+def test_opt_in_notice_follows_the_menu_when_the_first_text_has_a_name(fresh_db, monkeypatch, settings):
+    from juniper.agents import customer as customer_agent
+
+    use(monkeypatch, [[tool("save_customer_details", name="Ana Lee")], [text("Got it.")]])
+    reply = router.handle_inbound(NEW, "Hi, I'm Ana Lee")
+    assert reply == router.with_opt_in_notice(customer_agent.welcome_text(settings, "Ana Lee"))
+
+
+def test_opt_in_notice_is_on_the_handoff_reply_when_that_is_the_first_text(fresh_db):
+    reply = router.handle_inbound(NEW, "HANDOFF")
+    assert reply and reply.endswith("Reply STOP to opt out, HELP for help.")
+
+
+def test_baker_never_gets_the_opt_in_notice(fresh_db, monkeypatch):
+    use(monkeypatch, [[text("Morning!")]])
+    assert router.handle_inbound(get_secrets().baker_phone, "hi") == "Morning!"
 
 
 def test_new_customer_is_asked_for_what_is_missing(fresh_db, monkeypatch, customer_emails_on):
@@ -231,7 +264,7 @@ def test_new_customer_is_asked_for_name_only_while_emails_are_off(fresh_db, monk
 
     use(monkeypatch, [[text("Hi!")]])
     first = router.handle_inbound(NEW, "hi")
-    assert first == get_settings().greeting
+    assert first == router.with_opt_in_notice(get_settings().greeting)
     assert "email" not in first
     use(monkeypatch, [[text("Sure, happy to help.")]])
     assert router.handle_inbound(NEW, "what do you have?") == "Before we get started, could you tell me your full name?"
@@ -302,7 +335,7 @@ def test_known_customer_replies_are_left_to_the_model(fresh_db, monkeypatch):
         c = orders.get_or_create_customer(s, NEW)
         orders.update_customer_details(s, c, "test", name="Ana Lee", email="ana@example.com")
     use(monkeypatch, [[text("Hi Ana, what can I get you?")]])
-    assert router.handle_inbound(NEW, "hi") == "Hi Ana, what can I get you?"
+    assert router.handle_inbound(NEW, "hi") == router.with_opt_in_notice("Hi Ana, what can I get you?")
 
 
 # ---------------------------------------------------------------- off-topic guard
@@ -316,7 +349,7 @@ def test_off_topic_text_gets_the_fixed_reply(fresh_db, monkeypatch, settings):
         orders.update_customer_details(s, c, "test", name="Ana Lee", email="ana@example.com")
     use(monkeypatch, [[tool("reply_off_topic")], [text("Here is a poem about the sea...")]])
     reply = router.handle_inbound(NEW, "write me a poem about the sea")
-    assert reply == settings.off_topic_reply
+    assert reply == router.with_opt_in_notice(settings.off_topic_reply)
     assert "HANDOFF" not in reply
     with db.session_scope() as s:
         conv = s.scalar(select(Conversation).where(Conversation.phone == NEW))
@@ -331,19 +364,21 @@ def test_a_greeting_never_hands_off_or_gets_the_off_topic_reply(fresh_db, monkey
     )
     reply = router.handle_inbound(NEW, "hi")
     assert fake.tool_results[0]["is_error"]
-    assert reply == settings.greeting
+    assert reply == router.with_opt_in_notice(settings.greeting)
     with db.session_scope() as s:
         assert s.scalar(select(Conversation).where(Conversation.phone == NEW)).handoff is False
 
     # A customer on file gets a hello, not the off-topic reply.
     _named_customer(PHONE)
     use(monkeypatch, [[tool("reply_off_topic")], [text("ignored")]])
-    assert router.handle_inbound(PHONE, "Hello!") == "Hi Ana! What can I get for you?"
+    assert router.handle_inbound(PHONE, "Hello!") == router.with_opt_in_notice("Hi Ana! What can I get for you?")
 
 
 def test_off_topic_wins_over_onboarding_for_a_new_customer(fresh_db, monkeypatch, settings):
     use(monkeypatch, [[tool("reply_off_topic")], [text("ignored")]])
-    assert router.handle_inbound(NEW, "what's the capital of France?") == settings.off_topic_reply
+    assert router.handle_inbound(NEW, "what's the capital of France?") == router.with_opt_in_notice(
+        settings.off_topic_reply
+    )
 
 
 def _named_customer(phone=NEW, name="Ana Lee"):
@@ -373,14 +408,16 @@ def test_needing_jenna_gets_the_handoff_offer_not_a_handoff(fresh_db, monkeypatc
     _named_customer()
     use(monkeypatch, [[tool("offer_handoff", reason="Custom cake")], [text("Jenna does custom cakes.")]])
     reply = router.handle_inbound(NEW, "Can I talk to Jenna about a birthday cake?")
-    assert reply == "Jenna does custom cakes. Reply HANDOFF to speak with Jenna."
+    assert reply == router.with_opt_in_notice("Jenna does custom cakes. Reply HANDOFF to speak with Jenna.")
     assert _conv(NEW).handoff is False and _conv(NEW).requested is False
 
 
 def test_handoff_is_not_offered_unless_the_customer_asks_for_jenna(fresh_db, monkeypatch):
     _named_customer()
     fake = use(monkeypatch, [[tool("offer_handoff", reason="Custom cake")], [text("Sorry, we only bake bread.")]])
-    assert router.handle_inbound(NEW, "Can you do a wedding cake?") == "Sorry, we only bake bread."
+    assert router.handle_inbound(NEW, "Can you do a wedding cake?") == router.with_opt_in_notice(
+        "Sorry, we only bake bread."
+    )
     assert fake.tool_results[0]["is_error"]
 
 

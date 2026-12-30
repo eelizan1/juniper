@@ -14,6 +14,7 @@
 | Time zone | America/New_York |
 | Baker name | Jenna (`business.baker_name`). Signs her texts to customers ("- Jenna") |
 | Off-topic reply | Declines politely (`business.off_topic_reply`) |
+| Opt-in notice | Ends the first reply to a new customer: opt-out, help and rates (`business.sms_opt_in_notice`) |
 | Message templates | Confirmation and cancellation texts and emails |
 
 ## Reaching the baker

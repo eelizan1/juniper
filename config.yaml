@@ -10,6 +10,9 @@ business:
   greeting: >-
     Hi, this is Jenna's Sourdough! We bake small-batch sourdough for pickup.
     Before we get started, could you tell me your full name?
+  # Added once, to the end of the first reply a new customer gets. The wording comes from the Twilio (A2P)
+  # campaign registration, so keep the two the same.
+  sms_opt_in_notice: "Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."
   # The baker's first name. It signs her replies to customers ("- Jenna") and is how Juniper refers to her.
   baker_name: Jenna
   # Sent instead of an AI answer when a customer's text is not about bread or orders.
