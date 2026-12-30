@@ -93,6 +93,7 @@ can also set an order's pickup place herself with pickup_location.
 the order back or asking for a yes, then tell her in one short line that it is done and the customer was \
 texted. If a proposal is also waiting for her yes, a plain yes or no is for that proposal.
 - Large orders: {large_order_rule}
+- Dashboard: {dashboard_rule}
 - If a tool fails unexpectedly, tell her plainly what failed.
 
 {history_note}
@@ -649,6 +650,16 @@ def large_order_rule(settings) -> str:
     )
 
 
+def dashboard_rule(settings) -> str:
+    if not settings.dashboard_url:
+        return "if she asks for the link to the web dashboard, tell her no link is set up yet. Never guess one."
+    return (
+        "she also has a web dashboard for her orders, customers and insights. When she asks for its link (she may "
+        "say dashboard, website, site, app, UI or URL), reply with the link on its own line, exactly as written "
+        f"here: {settings.dashboard_url} It is only for her: never put it in a message to a customer."
+    )
+
+
 def _handoff_line(session: Session) -> str:
     state = handoff.describe(session)
 
@@ -671,6 +682,7 @@ def respond(session: Session, conv: Conversation) -> AgentReply:
         history_note=HISTORY_NOTE,
         pickup_location=settings.pickup_location or "the usual pickup spot",
         large_order_rule=large_order_rule(settings),
+        dashboard_rule=dashboard_rule(settings),
         done_context=done_context(actions.recent_done(session, conv)),
         handoff_line=_handoff_line(session),
         pending_line=f"Waiting for her yes on: {pending['summary']}" if pending else "",
