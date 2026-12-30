@@ -16,7 +16,7 @@ from juniper.agents.base import AgentUnavailable
 from juniper.config import get_settings
 from juniper.models import ConversationRole, Direction, Message
 from juniper.models.database import session_scope
-from juniper.services import availability, conversations, handoff, orders
+from juniper.services import availability, conversations, handoff, keywords, orders
 from juniper.utils.phone import normalize_phone
 
 log = logging.getLogger("juniper.router")
@@ -37,6 +37,16 @@ def handle_inbound(phone: str, body: str) -> str | None:
     if not body:
         return None
 
+    # The Twilio webhook keeps these words away from here, so this is the simulator: show Twilio's reply.
+    keyword = keywords.carrier_keyword(body)
+    if keyword and conversations.role_for_phone(phone) == ConversationRole.customer:
+        with session_scope() as session:
+            keywords.record(session, phone, body, keyword)
+            reply = keywords.twilio_reply(keyword)
+            if reply:
+                conversations.send_text(session, phone, reply, author="system")
+            return reply or None
+
     with session_scope() as session:
         conv = conversations.get_or_create_conversation(session, phone)
         inbound_id = conversations.record_inbound(session, phone, body).id
@@ -50,6 +60,10 @@ def handle_inbound(phone: str, body: str) -> str | None:
                 if reply:
                     reply = with_opt_in_notice(reply) if first_contact else reply
                     conversations.send_text(session, phone, reply, author="system")
+                return reply
+            if reply := keywords.handle_customer_text(session, conv, body):
+                reply = with_opt_in_notice(reply) if first_contact else reply
+                conversations.send_text(session, phone, reply, author="system")
                 return reply
         elif reply := handoff.handle_baker_text(session, body, actor="baker"):
             conversations.send_text(session, phone, reply, author="system")

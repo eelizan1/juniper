@@ -11,7 +11,7 @@ from twilio.request_validator import RequestValidator
 from juniper.config import get_secrets
 from juniper.models import Conversation, ConversationRole, Message
 from juniper.models import database as db
-from juniper.services import messaging, router
+from juniper.services import keywords, messaging, router
 from juniper.web import app as web
 
 TOKEN = "test-auth-token"
@@ -146,11 +146,10 @@ def test_yes_still_reaches_the_agent(client, agents, sms):
     assert agents == [("customer", CUSTOMER)]
 
 
-def test_carrier_keyword():
-    assert web.carrier_keyword(" stop ") == "STOP"
-    assert web.carrier_keyword("Help!") == "HELP"
-    assert web.carrier_keyword("please stop by tomorrow") is None
-    assert web.carrier_keyword("yes") is None
+def test_cancel_alone_is_asked_about_not_treated_as_an_opt_out(client, agents, sms):
+    post(client, form("Cancel"))
+    assert agents == []
+    assert sms.sent == [(CUSTOMER, router.with_opt_in_notice(keywords.CANCEL_QUESTION))]
 
 
 def test_healthz(client):

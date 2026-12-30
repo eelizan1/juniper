@@ -23,7 +23,7 @@ from twilio.request_validator import RequestValidator
 from juniper.config import Secrets, get_secrets
 from juniper.models import InboundSms
 from juniper.models.database import session_scope
-from juniper.services import conversations, messaging, orders, router
+from juniper.services import keywords, messaging, router
 from juniper.utils.phone import normalize_phone
 from juniper.web.dashboard import add_dashboard
 
@@ -32,36 +32,16 @@ log = logging.getLogger("juniper.web")
 WEBHOOK_PATH = "/webhooks/twilio/sms"
 EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response/>'
 
-# Keywords Twilio's default opt-out handling acts on. Twilio answers these itself and blocks texts to
-# numbers that opted out, so Juniper records them for the baker but does not run an agent on them.
-OPT_OUT_KEYWORDS = {"STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"}
-OPT_IN_KEYWORDS = {"START", "UNSTOP"}
-HELP_KEYWORDS = {"HELP", "INFO"}
-
-
-def carrier_keyword(body: str) -> str | None:
-    """The opt-out, opt-in or help keyword a whole message consists of, if any."""
-    word = (body or "").strip().strip(".!").upper()
-    if word in OPT_OUT_KEYWORDS | OPT_IN_KEYWORDS | HELP_KEYWORDS:
-        return word
-    return None
-
 
 def process_inbound(phone: str, body: str) -> None:
     """Hand one inbound text to Juniper. Runs after the webhook has answered Twilio."""
-    keyword = carrier_keyword(body)
+    keyword = keywords.carrier_keyword(body)
     try:
         if keyword is None:
             router.handle_inbound(phone, body)
             return
         with session_scope() as session:
-            conversations.record_inbound(session, phone, body)
-            if keyword in OPT_OUT_KEYWORDS and phone != get_secrets().baker_phone:
-                customer = orders.get_or_create_customer(session, phone)
-                orders.alert_baker(
-                    session,
-                    f"{customer.name or phone} ({phone}) texted {keyword} and has opted out of texts from this number.",
-                )
+            keywords.record(session, phone, body, keyword)
         log.info("Carrier keyword %s from %s left to Twilio", keyword, phone)
     except Exception:  # the request has already been answered; log and move on
         log.exception("Could not handle inbound SMS from %s", phone)
