@@ -137,6 +137,10 @@ on it, and for opt-outs it texts the baker so she knows. A customer who texts on
 opted out; to cancel an order they need a longer message such as "cancel my order". For the same reason
 the baker ends a handoff with "end handshake", not "end".
 
+The reply to a new customer's first text ends with the notice from the A2P campaign registration
+("Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."),
+set as `business.sms_opt_in_notice` in `config.yaml`. Later replies leave it out.
+
 YES is also one of Twilio's default opt-in keywords, and customers reply "yes" to confirm orders.
 Juniper passes "yes" to the agent as usual. If Twilio's own opt-in confirmation reply turns out
 to be confusing, turn on Advanced Opt-Out in the Messaging Service and remove YES from the

@@ -25,6 +25,11 @@ BAKER_FALLBACK = "Sorry, something went wrong on my side ({error}). Nothing was 
 CUSTOMER_FALLBACK = "Sorry, something went wrong on my side. I've let {baker} know. Please try again in a few minutes."
 
 
+def with_opt_in_notice(text: str) -> str:
+    """The text with the opt-out, help and rates notice from the carrier registration at the end."""
+    return f"{text}\n\n{get_settings().sms_opt_in_notice}"
+
+
 def handle_inbound(phone: str, body: str) -> str | None:
     """Store an inbound text, run the right agent and send its reply. Returns the reply text."""
     phone = normalize_phone(phone)
@@ -36,11 +41,14 @@ def handle_inbound(phone: str, body: str) -> str | None:
         conv = conversations.get_or_create_conversation(session, phone)
         inbound_id = conversations.record_inbound(session, phone, body).id
         role = conv.role
+        # The reply to a customer's first text carries the notice, whichever path writes that reply.
+        first_contact = role == ConversationRole.customer and conversations.inbound_count(session, conv) <= 1
         if role == ConversationRole.customer:
             orders.get_or_create_customer(session, phone)
             handled, reply = handoff.handle_customer_text(session, conv, body)
             if handled:  # forwarded to the baker, or a HANDOFF request: no agent turn
                 if reply:
+                    reply = with_opt_in_notice(reply) if first_contact else reply
                     conversations.send_text(session, phone, reply, author="system")
                 return reply
         elif reply := handoff.handle_baker_text(session, body, actor="baker"):
@@ -59,10 +67,12 @@ def handle_inbound(phone: str, body: str) -> str | None:
                 # message, so the agent knows on later turns that this one was delivered.
                 session.get(Message, inbound_id).tools_used = result.tools_used
                 return None
-            if result.text:
-                msg = conversations.send_text(session, phone, result.text, author="agent")
-                msg.tools_used = result.tools_used or None
-            return result.text or None
+            if not result.text:
+                return None
+            reply = with_opt_in_notice(result.text) if first_contact else result.text
+            msg = conversations.send_text(session, phone, reply, author="agent")
+            msg.tools_used = result.tools_used or None
+            return reply
     except AgentUnavailable as exc:
         error = exc
     except Exception as exc:  # a bug or database problem: never leave the sender hanging
@@ -75,6 +85,7 @@ def handle_inbound(phone: str, body: str) -> str | None:
         else:
             # No handoff: the baker is told, and Juniper tries again on the customer's next text.
             reply = CUSTOMER_FALLBACK.format(baker=get_settings().baker_label)
+            reply = with_opt_in_notice(reply) if first_contact else reply
             customer = orders.get_or_create_customer(session, phone)
             orders.alert_baker(
                 session,

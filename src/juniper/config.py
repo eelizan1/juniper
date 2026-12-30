@@ -79,6 +79,8 @@ class Settings:
     baker_display_phone: str = ""
     # Fixed reply when a customer's text is not about bread or orders.
     off_topic_reply: str = ""
+    # Added once, to the end of the first reply a new customer gets.
+    sms_opt_in_notice: str = ""
     templates: dict[str, str] = field(default_factory=dict)
     # One-off days with no pickup (holidays, time off), with an optional note such as "Christmas".
     closed_dates: dict[date, str] = field(default_factory=dict)
@@ -197,6 +199,7 @@ class Secrets:
 
 
 DEFAULT_APP_PASSWORD = "juniper"
+DEFAULT_SMS_OPT_IN_NOTICE = "Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help."
 DEFAULT_OFF_TOPIC_REPLY = "Sorry, I can only help with bread orders here."
 MIN_HOSTED_PASSWORD_LENGTH = 10
 
@@ -263,6 +266,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         baker_name=str(business.get("baker_name") or "").strip(),
         juniper_phone=_display_phone(numbers.get("juniper")),
         baker_display_phone=_display_phone(numbers.get("baker")),
+        sms_opt_in_notice=str(business.get("sms_opt_in_notice") or DEFAULT_SMS_OPT_IN_NOTICE).strip(),
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
         templates={k: str(v).strip() for k, v in (raw.get("messages") or {}).items()},
         closed_dates=_parse_closed_dates(raw.get("closed_dates")),
