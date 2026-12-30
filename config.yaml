@@ -45,6 +45,9 @@ business:
   phone_numbers:
     juniper: "+18043153377"
     baker: "+16785174706"
+  # The web dashboard. The baker assistant texts this link when she asks for it; customers never get it.
+  # Always the production site. Blank means the assistant has no link to give.
+  dashboard_url: https://juniper-ui-production.up.railway.app/
   payment_instructions: >-
     Pay at pickup by cash or Venmo (@Still_Jenna).
 

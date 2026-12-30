@@ -927,3 +927,32 @@ def test_next_wednesday_is_the_first_one_after_today(settings, today, wednesday)
     assert line.startswith('"Next"')
     assert f"Wednesday {wednesday}" in line
     assert line.count("Wednesday") == 1
+
+
+# ---------------------------------------------------------------- the dashboard link
+
+
+def test_only_the_baker_assistant_knows_the_dashboard_link(fresh_db, monkeypatch, settings):
+    prompts = []
+
+    def record(system, *args, **kwargs):
+        prompts.append(system)
+        return base.AgentReply(text="Hi!")
+
+    monkeypatch.setattr("juniper.agents.baker.run_agent", record)
+    monkeypatch.setattr("juniper.agents.customer.run_agent", record)
+    router.handle_inbound(get_secrets().baker_phone, "what's the dashboard link?")
+    router.handle_inbound(PHONE, "what's the dashboard link?")
+
+    baker_prompt, customer_prompt = prompts
+    assert settings.dashboard_url == "https://juniper-ui-production.up.railway.app/"
+    assert settings.dashboard_url in baker_prompt
+    assert settings.dashboard_url not in customer_prompt
+
+
+def test_no_dashboard_link_set(settings):
+    from dataclasses import replace
+
+    from juniper.agents.baker import dashboard_rule
+
+    assert "no link is set up" in dashboard_rule(replace(settings, dashboard_url=""))

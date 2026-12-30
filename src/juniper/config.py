@@ -77,6 +77,8 @@ class Settings:
     # Juniper's texting number and the baker's number, shown in the web app's sidebar (E.164).
     juniper_phone: str = ""
     baker_display_phone: str = ""
+    # The web dashboard's address. The baker assistant texts it when she asks. Never given to customers.
+    dashboard_url: str = ""
     # Fixed reply when a customer's text is not about bread or orders.
     off_topic_reply: str = ""
     # Added once, to the end of the first reply a new customer gets.
@@ -270,6 +272,7 @@ def load_settings(path: str | Path | None = None) -> Settings:
         baker_name=str(business.get("baker_name") or "").strip(),
         juniper_phone=_display_phone(numbers.get("juniper")),
         baker_display_phone=_display_phone(numbers.get("baker")),
+        dashboard_url=str(business.get("dashboard_url") or "").strip(),
         sms_opt_in_notice=str(business.get("sms_opt_in_notice") or DEFAULT_SMS_OPT_IN_NOTICE).strip(),
         twilio_replies={k: str(v).strip() for k, v in (business.get("twilio_replies") or {}).items()},
         off_topic_reply=" ".join(str(business.get("off_topic_reply") or DEFAULT_OFF_TOPIC_REPLY).split()),
